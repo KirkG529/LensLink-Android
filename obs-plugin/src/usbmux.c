@@ -204,7 +204,7 @@ static bool region_string(const char *reply, size_t start, size_t end,
  * within that range, and only *exclude* an entry we can positively identify
  * as a Network connection.
  */
-int usbmux_list_devices(struct usbmux_device *out, int max)
+int usbmux_list_devices(struct wired_device *out, int max)
 {
 	socket_t s = usbmuxd_open();
 	if (s == OBSC_INVALID_SOCKET)
@@ -272,6 +272,7 @@ int usbmux_list_devices(struct usbmux_device *out, int max)
 
 		out[count].id = id;
 		out[count].udid[0] = 0;
+		out[count].model[0] = 0;
 		region_string(reply, start, end, "SerialNumber",
 			      out[count].udid, sizeof(out[count].udid));
 		count++;

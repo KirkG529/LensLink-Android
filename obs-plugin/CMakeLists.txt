@@ -57,6 +57,7 @@ add_library(${PROJECT_NAME} MODULE
   src/plugin-main.c
   src/ios-camera-source.c
   src/h264-decoder.c
+  src/adb.c
   src/usbmux.c
   src/web-auth.c
   src/web-control.c
@@ -78,6 +79,8 @@ add_library(${PROJECT_NAME} MODULE
   src/lipsync-cal.h
   src/net-compat.h
   src/h264-decoder.h
+  src/adb.h
+  src/wired-device.h
   src/usbmux.h
   src/mdns.h
   src/json-reader.h

@@ -6,20 +6,14 @@
 
 #pragma once
 
-#include <stdint.h>
-#include "net-compat.h"
-
-struct usbmux_device {
-	long id;        /* usbmuxd device id — ephemeral, changes on replug */
-	char udid[64];  /* serial number — stable across replug and reboot */
-};
+#include "wired-device.h"
 
 /*
  * Lists currently attached USB devices (Wi-Fi sync entries excluded).
  * Fills up to `max` into `out` and returns the count. Use `udid` for a
  * stable identity; `id` is only valid for the current attachment.
  */
-int usbmux_list_devices(struct usbmux_device *out, int max);
+int usbmux_list_devices(struct wired_device *out, int max);
 
 /*
  * Connects to a specific device (by usbmuxd device id) on `device_port`

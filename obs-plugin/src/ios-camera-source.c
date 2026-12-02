@@ -37,6 +37,7 @@
 #include "protocol.h"
 #include "h264-decoder.h"
 #include "usbmux.h"
+#include "adb.h"
 #include "web-control.h"
 #include "camera-controls.h"
 #include "lipsync.h"
@@ -90,10 +91,13 @@ static void gpu_pipeline_free(struct ios_camera_source *s);
 #define S_GS_FILTER_ADDED "gs_filter_added"
 #define MODE_DIAL "dial"
 #define MODE_USB "usb"
+#define MODE_ADB "adb"
+#define S_ADB_DEVICE "adb_device"
 #define T_(s) obs_module_text(s)
 
 enum connection_mode {
 	CONN_DIAL_NET, /* OBS dials the phone over the LAN */
+	CONN_DIAL_ADB, /* Android via a local ADB server */
 	CONN_DIAL_USB, /* OBS dials the phone through usbmuxd */
 };
 
@@ -125,7 +129,7 @@ struct ios_camera_source {
 	enum connection_mode conn_mode;
 	char host[128];
 	struct dns_cache dns;
-	char usb_device[64]; /* pinned UDID for USB mode; "" = auto-assign */
+	char usb_device[128]; /* pinned UDID for USB mode; "" = auto-assign */
 	volatile bool hw_decode;
 	volatile bool diagnostics; /* verbose pipeline logging to the OBS log */
 	volatile bool dump_stream; /* write received video to a file on disk */
@@ -516,7 +520,7 @@ size_t lenslink_health_enum(struct lenslink_health *out, size_t max)
 		copy_utf8(h->status, sizeof(h->status), s->status.array);
 		pthread_mutex_unlock(&s->status_mutex);
 		snprintf(h->transport, sizeof(h->transport), "%s",
-			 s->conn_mode == CONN_DIAL_USB ? "USB" : "Wi-Fi");
+			 s->conn_mode != CONN_DIAL_NET ? "USB" : "Wi-Fi");
 		h->gpu_pipeline = g_gpu_pipeline_mode;
 		h->green_screen = s->green_screen;
 		h->last_dial_error = s->last_dial_error;
@@ -732,6 +736,8 @@ void ios_camera_set_auto_start(struct ios_camera_source *s, bool on)
 
 static enum connection_mode parse_mode(const char *mode)
 {
+	if (strcmp(mode, MODE_ADB) == 0)
+		return CONN_DIAL_ADB;
 	if (strcmp(mode, MODE_USB) == 0)
 		return CONN_DIAL_USB;
 	/* Includes configs saved by the removed phone-dials-OBS mode. */
@@ -1822,7 +1828,7 @@ static void send_identify(struct ios_camera_source *s,
 		 "{\"cmd\":\"identify\",\"host\":\"%s\",\"obs\":\"%s\","
 		 "\"transport\":\"%s\"}",
 		 host_json, obs_json,
-		 s->conn_mode == CONN_DIAL_USB ? "usb" : "lan");
+		 s->conn_mode != CONN_DIAL_NET ? "usb" : "lan");
 	send_control_cmd(c, json);
 }
 
@@ -3106,8 +3112,12 @@ static void sleep_ms_interruptible(struct ios_camera_source *s, int total_ms)
  * fallback on the (ephemeral) device id so a device that doesn't report a
  * UDID is still usable in auto mode. */
 static void usb_device_key(char *out, size_t size,
-			   const struct usbmux_device *d)
+			   const struct wired_device *d, bool android)
 {
+	if (android) {
+		snprintf(out, size, "adb:%s", d->udid);
+		return;
+	}
 	if (d->udid[0])
 		snprintf(out, size, "usb:%s", d->udid);
 	else
@@ -3116,7 +3126,8 @@ static void usb_device_key(char *out, size_t size,
 
 static void dial_loop(struct ios_camera_source *s)
 {
-	bool usb = s->conn_mode == CONN_DIAL_USB;
+	bool usb = s->conn_mode != CONN_DIAL_NET;
+	bool android = s->conn_mode == CONN_DIAL_ADB;
 	/* The device we currently own, e.g. "net:192.168.1.5" or "usb:3".
 	 * Held across reconnects; a second source aimed at the same device
 	 * is refused so they don't fight over the one stream the phone can
@@ -3127,7 +3138,6 @@ static void dial_loop(struct ios_camera_source *s)
 
 	while (!s->stop) {
 		socket_t sock = OBSC_INVALID_SOCKET;
-		long usb_id = -1;
 
 		/* Paused while hidden: stay disconnected and unclaimed so the
 		 * phone idles (and another source may take it). Cheap poll —
@@ -3146,8 +3156,8 @@ static void dial_loop(struct ios_camera_source *s)
 		}
 
 		if (usb) {
-			struct usbmux_device devs[16];
-			int n = usbmux_list_devices(devs, 16);
+			struct wired_device devs[16];
+			int n = android ? adb_list_devices(devs, 16) : usbmux_list_devices(devs, 16);
 			const char *pinned = s->usb_device;
 
 			/* Find our claimed device in the current list (its
@@ -3156,8 +3166,8 @@ static void dial_loop(struct ios_camera_source *s)
 			int chosen = -1;
 			if (claimed) {
 				for (int i = 0; i < n; i++) {
-					char k[80];
-					usb_device_key(k, sizeof(k), &devs[i]);
+					char k[192];
+					usb_device_key(k, sizeof(k), &devs[i], android);
 					if (strcmp(k, claimed_key) == 0) {
 						chosen = i;
 						break;
@@ -3176,8 +3186,8 @@ static void dial_loop(struct ios_camera_source *s)
 					if (pinned[0] &&
 					    strcmp(pinned, devs[i].udid) != 0)
 						continue;
-					char k[80];
-					usb_device_key(k, sizeof(k), &devs[i]);
+					char k[192];
+					usb_device_key(k, sizeof(k), &devs[i], android);
 					if (device_claim(k, s)) {
 						claimed = true;
 						snprintf(claimed_key,
@@ -3192,7 +3202,7 @@ static void dial_loop(struct ios_camera_source *s)
 				const char *why =
 					pinned[0] ? T_("Status.WaitingPinned")
 					: n > 0	  ? T_("Status.DeviceBusy")
-						  : T_(WAITING_USB_KEY);
+						  : T_(android ? "Status.WaitingADB" : WAITING_USB_KEY);
 				set_status(s,
 					   !pinned[0] && n > 0
 						   ? STATUS_TONE_ERROR
@@ -3206,13 +3216,13 @@ static void dial_loop(struct ios_camera_source *s)
 				sleep_ms_interruptible(s, 1000);
 				continue;
 			}
-			usb_id = devs[chosen].id;
 			/* Distinct from WaitingUSB: the phone IS here, we're
 			 * waiting for something on it to listen (camera app
 			 * started, or a screen broadcast running). */
 			set_status(s, STATUS_TONE_WAIT, "%s",
 				   T_("Status.USBFound"));
-			sock = usbmux_connect_device(usb_id, OBSC_USB_PORT);
+			sock = android ? adb_connect_device(devs[chosen].udid, OBSC_USB_PORT)
+				       : usbmux_connect_device(devs[chosen].id, OBSC_USB_PORT);
 		} else if (!s->host[0]) {
 			set_status(s, STATUS_TONE_IDLE, "%s",
 				   T_("Status.NoHost"));
@@ -3525,7 +3535,7 @@ static void ios_camera_update(void *data, obs_data_t *settings)
 		}
 	}
 
-	const char *usb_device = obs_data_get_string(settings, S_USB_DEVICE);
+	const char *usb_device = obs_data_get_string(settings, mode == CONN_DIAL_ADB ? S_ADB_DEVICE : S_USB_DEVICE);
 	if (mode != s->conn_mode || strcmp(host, s->host) != 0 ||
 	    strcmp(usb_device, s->usb_device) != 0) {
 		stop_thread(s);
@@ -3561,7 +3571,7 @@ static void *ios_camera_create(obs_data_t *settings, obs_source_t *source)
 	extract_dial_host(obs_data_get_string(settings, S_HOST), s->host,
 			  sizeof(s->host));
 	snprintf(s->usb_device, sizeof(s->usb_device), "%s",
-		 obs_data_get_string(settings, S_USB_DEVICE));
+		 obs_data_get_string(settings, s->conn_mode == CONN_DIAL_ADB ? S_ADB_DEVICE : S_USB_DEVICE));
 	obs_source_set_async_unbuffered(
 		source, obs_data_get_bool(settings, S_LOW_LATENCY));
 	s->hw_decode = obs_data_get_bool(settings, S_HW_DECODE);
@@ -3660,6 +3670,7 @@ static void ios_camera_get_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, S_MODE, MODE_DIAL);
 	obs_data_set_default_string(settings, S_HOST, "");
 	obs_data_set_default_string(settings, S_USB_DEVICE, "");
+	obs_data_set_default_string(settings, S_ADB_DEVICE, "");
 	obs_data_set_default_bool(settings, S_LOW_LATENCY, true);
 	obs_data_set_default_bool(settings, S_HW_DECODE, true);
 	obs_data_set_default_bool(settings, S_AUDIO_SYNC, false);
@@ -3699,19 +3710,20 @@ static bool mode_modified(obs_properties_t *props, obs_property_t *property,
 				 mode == CONN_DIAL_NET);
 	obs_property_set_visible(obs_properties_get(props, S_USB_DEVICE),
 				 mode == CONN_DIAL_USB);
+	obs_property_set_visible(obs_properties_get(props, S_ADB_DEVICE), mode == CONN_DIAL_ADB);
 	return true;
 }
 
 /* Populates the USB-device picker with "Auto" plus every attached phone
  * (labelled by the last chars of its UDID), keeping the current pin even
  * if that device is currently unplugged. */
-static void fill_usb_devices(obs_property_t *list, const char *current)
+static void fill_usb_devices(obs_property_t *list, const char *current, bool android)
 {
 	obs_property_list_clear(list);
 	obs_property_list_add_string(list, T_("UsbDevice.Auto"), "");
 
-	struct usbmux_device devs[16];
-	int n = usbmux_list_devices(devs, 16);
+	struct wired_device devs[16];
+	int n = android ? adb_list_devices(devs, 16) : usbmux_list_devices(devs, 16);
 	bool current_seen = !current || !current[0];
 	for (int i = 0; i < n; i++) {
 		if (!devs[i].udid[0])
@@ -3721,7 +3733,7 @@ static void fill_usb_devices(obs_property_t *list, const char *current)
 			devs[i].udid + (len > 6 ? len - 6 : 0);
 		char label[192];
 		snprintf(label, sizeof(label), "%s (…%s)",
-			 T_("UsbDevice.Device"), tail);
+			 android ? (devs[i].model[0] ? devs[i].model : "Android") : T_("UsbDevice.Device"), tail);
 		obs_property_list_add_string(list, label, devs[i].udid);
 		if (current && strcmp(current, devs[i].udid) == 0)
 			current_seen = true;
@@ -3806,6 +3818,7 @@ static obs_properties_t *build_properties(struct ios_camera_source *s,
 		OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(mode, T_("Mode.Dial"), MODE_DIAL);
 	obs_property_list_add_string(mode, T_("Mode.USB"), MODE_USB);
+	obs_property_list_add_string(mode, T_("Mode.ADB"), MODE_ADB);
 	obs_property_set_modified_callback(mode, mode_modified);
 
 	/* Editable combo: type an IP as before, or pick a phone found via
@@ -3830,7 +3843,13 @@ static obs_properties_t *build_properties(struct ios_camera_source *s,
 	obs_property_t *usb_dev = obs_properties_add_list(
 		props, S_USB_DEVICE, T_("UsbDevice"), OBS_COMBO_TYPE_LIST,
 		OBS_COMBO_FORMAT_STRING);
-	fill_usb_devices(usb_dev, s ? s->usb_device : "");
+	obs_property_t *adb_dev = obs_properties_add_list(
+		props, S_ADB_DEVICE, T_("UsbDevice"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_data_t *saved = s ? obs_source_get_settings(s->source) : NULL;
+	fill_usb_devices(usb_dev, saved ? obs_data_get_string(saved, S_USB_DEVICE) : "", false);
+	fill_usb_devices(adb_dev, saved ? obs_data_get_string(saved, S_ADB_DEVICE) : "", true);
+	if (saved)
+		obs_data_release(saved);
 
 	obs_properties_add_bool(props, S_LOW_LATENCY, T_("LowLatency"));
 	obs_properties_add_bool(props, S_HW_DECODE, T_("HwDecode"));

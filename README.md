@@ -1,9 +1,17 @@
+# LensLink for Android
+
+Use an Android phone's camera and microphone in OBS Studio over Wi-Fi or USB. This Android port is based on [MyNamesEMurray/LensLink](https://github.com/MyNamesEMurray/LensLink) and retains its original history and GPL-2.0-or-later license.
+
+[Android setup and build guide / 安卓安装与连接说明](android-app/README.md) · [Android APK, matching Windows OBS plugin, and release notes](https://github.com/KirkG529/LensLink-Android/releases)
+
+## Original iOS project
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
   <img src="assets/banner-light.png" alt="LensLink" width="560">
 </picture>
 
-[![Latest release](https://img.shields.io/github/v/release/MyNamesEMurray/LensLink)](../../releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/MyNamesEMurray/LensLink)](https://github.com/MyNamesEMurray/LensLink/releases/latest)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)](LICENSE)
 
 **[lenslink.cam](https://lenslink.cam)** — downloads, setup guides and full
@@ -77,6 +85,14 @@ phone.
      LensLink**. Typing the IP works regardless.
    - **USB** — connect the cable, set **Connection → USB cable**. No
      network needed, and the phone charges while streaming.
+   - **Android USB** (Android port with its matching OBS plugin) — enable
+     USB debugging on the phone and start the computer's Android Platform
+     Tools with `adb start-server`. Connect the cable, unlock the phone and
+     approve the USB debugging prompt. In the source properties select
+     **Connection → Android USB (ADB)**, then pick the model under **USB
+     device**, or leave it on **Auto**. LensLink connects through the local
+     ADB server on port 5037. The camera and screen sources both support
+     this mode.
 
 The video appears within a second or two. iOS stops camera capture for
 an app that isn't on screen, so leaving LensLink or locking the phone
