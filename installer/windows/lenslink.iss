@@ -13,13 +13,21 @@
   #define AppVersion "0.0.0"
 #endif
 
+#ifndef StageDir
+  #define StageDir "stage"
+#endif
+
 [Setup]
 AppId={{7C34D6B2-9A41-4F0E-8B7D-2E5A31C90F6E}
 AppName=LensLink for OBS Studio
 AppVersion={#AppVersion}
-AppPublisher=Exalted Pixels
-AppPublisherURL=https://github.com/MyNamesEMurray/LensLink
-AppSupportURL=https://github.com/MyNamesEMurray/LensLink/issues
+VersionInfoProductTextVersion={#AppVersion}
+#ifdef FileVersion
+VersionInfoVersion={#FileVersion}
+#endif
+AppPublisher=KirkG529 (LensLink Android port)
+AppPublisherURL=https://github.com/KirkG529/LensLink-Android
+AppSupportURL=https://github.com/KirkG529/LensLink-Android/issues
 DefaultDirName={commonappdata}\obs-studio\plugins\lenslink
 ; Releases before OBS 33 installed into the OBS folder; don't reuse it.
 UsePreviousAppDir=no
@@ -51,7 +59,7 @@ Type: files; Name: "{code:GetObsDir}\obs-plugins\64bit\lenslink.dll"
 Type: filesandordirs; Name: "{code:GetObsDir}\data\obs-plugins\lenslink"
 
 [Files]
-Source: "stage\lenslink\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "{#StageDir}\lenslink\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Code]
 function GetObsDir(Param: string): string;
