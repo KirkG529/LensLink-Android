@@ -21,12 +21,19 @@ final class CameraUi {
     final ScrollView setup;
     final LinearLayout form, controls, tray;
     final TextView notice, connection, connectionState, address, help, cameraTitle, cameraDetails, arm, liveStatus, pause, lens, opener;
+    final View idleCover;
     final Switch microphone, reference;
+    final ReleaseUpdates updates;
     final ProHud pro;
+    final StandardControls standard;
     final TallyLight tallyLight;
     final LinearLayout topBar;
     HorizontalScrollView tabStrip;
     TextView autoDial,chooseLens,lockDial;
+    LinearLayout extras;
+    HorizontalScrollView extraStrip;
+    String extraKey="";
+    boolean pickingWhite;
     final TextView micSource,syncPill;
     final int background, card, ink, secondary, fill;
     boolean updating, trayOpen;
@@ -109,7 +116,9 @@ final class CameraUi {
             sheet.show();
         });
         divider(sound); reference=toggle(sound,"Auto lip-sync reference",1);
-        LinearLayout settings=group(16); action(row(settings,t("Settings")+"  ›",ink),a::cameraSettings);
+        LinearLayout settings=group(16); action(row(settings,a.getString(R.string.options_title)+"  ›",ink),()->new CameraOptions(a).show());
+        divider(settings);
+        updates=new ReleaseUpdates(a,row(settings,"",BLUE));
         notice=row(form,"",RED); notice.setMinHeight(0); notice.setPadding(0,0,0,0);
         liveOverlay=new FrameLayout(a); root.addView(liveOverlay);
         liveOverlay.setOnTouchListener(new PreviewGestures(a));
@@ -130,26 +139,46 @@ final class CameraUi {
         controls=column(); controls.setGravity(Gravity.CENTER);
         liveOverlay.addView(controls,frame(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
         LinearLayout lenses=new LinearLayout(a); lenses.setGravity(Gravity.CENTER); controls.addView(lenses);
-        lens=chip(lenses,"1×",GLASS,YELLOW,()->{if(a.feed!=null)a.choose(t("Lens"),a.feed.lenses.keySet().toArray(new String[0]),v->a.command(Json.object("cmd","selectLens","label",v)));});
-        TextView flip=chip(lenses,"↻",GLASS,Color.WHITE,()->a.command(Json.object("cmd","flip")));flip.setContentDescription(t("Flip camera"));
+        lens=text("1×",13,YELLOW,true);
         opener=chip(controls,"⌃",GLASS,Color.WHITE,()->{trayOpen=!trayOpen;refresh();});opener.setContentDescription(t("Camera controls"));
         liveOverlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             int target=Math.min(r-l-liveOverlay.getPaddingLeft()-liveOverlay.getPaddingRight(),dp(480));
             if(target>0 && controls.getLayoutParams().width!=target)
                 controls.setLayoutParams(frame(target,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
         });
-        tray=column();tray.setGravity(Gravity.CENTER);tray.setPadding(dp(6),dp(4),dp(6),dp(6));tray.setBackground(shape(GLASS,16));controls.addView(tray);
+        tray=column();tray.setGravity(Gravity.CENTER);tray.setPadding(dp(14),dp(10),dp(14),dp(10));tray.setBackground(shape(0x99000000,16));controls.addView(tray);
         setupSlider();
+        standard=new StandardControls(this,lenses,stop);
+        LinearLayout.LayoutParams spacing=new LinearLayout.LayoutParams(-1,-2);spacing.topMargin=dp(12);
+        tray.setLayoutParams(spacing);
         pro=new ProHud(this);liveOverlay.addView(pro,frame(-1,-1,Gravity.CENTER));
         tallyLight=new TallyLight(this);root.addView(tallyLight,frame(-1,-1,Gravity.CENTER));
+        idleCover=new View(a);root.addView(idleCover,frame(-1,-1,Gravity.CENTER));idleCover.setVisibility(View.GONE);
+        idleCover.setContentDescription(t("Camera controls"));action(idleCover,a::wakeControls);
+        liveOverlay.setPadding(dp(16),dp(16),dp(16),dp(16));
+        liveOverlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->positionLiveControls());
         root.setOnApplyWindowInsetsListener((v,i)->{
             setup.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
-            liveOverlay.setPadding(i.getSystemWindowInsetLeft()+dp(12),i.getSystemWindowInsetTop()+dp(10),
-                i.getSystemWindowInsetRight()+dp(12),i.getSystemWindowInsetBottom()+dp(10));return i;
+            positionLiveControls();return i;
         });
         refresh();
     }
 
+    void positionLiveControls(){
+        int h=liveOverlay.getHeight(),w=liveOverlay.getWidth(),top=dp(16),bottom=dp(16),left=dp(16),right=dp(16);
+        if(h>w && !a.proInterface && !a.guides.picture.isEmpty()){
+            top=Math.max(top,Math.min(dp(78),Math.round(a.guides.picture.top)-dp(9)));
+            bottom=Math.max(bottom,Math.min(dp(48),Math.round((h-a.guides.picture.bottom)*.55f)));
+        }
+        WindowInsets insets=root.getRootWindowInsets();
+        if(insets!=null && insets.getDisplayCutout()!=null){
+            DisplayCutout c=insets.getDisplayCutout();
+            top=Math.max(top,c.getSafeInsetTop()+dp(4));bottom=Math.max(bottom,c.getSafeInsetBottom());
+            left+=c.getSafeInsetLeft();right+=c.getSafeInsetRight();
+        }
+        if(left!=liveOverlay.getPaddingLeft() || right!=liveOverlay.getPaddingRight() || top!=liveOverlay.getPaddingTop() || bottom!=liveOverlay.getPaddingBottom())
+            liveOverlay.setPadding(left,top,right,bottom);
+    }
     String t(String key){
         switch(key.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","_")){
             case "how_to_connect": return a.getString(R.string.ll_how_to_connect);
@@ -219,6 +248,9 @@ final class CameraUi {
             case "apply": return a.getString(R.string.ll_apply);
             case "camera_settings": return a.getString(R.string.ll_camera_settings);
             case "frame_guides": return a.getString(R.string.ll_frame_guides);
+            case "stabilization": return a.getString(R.string.video_stabilization);
+            case "anti_flicker": return a.getString(R.string.anti_flicker);
+            case "calibrate": return a.getString(R.string.calibrate_wb);
             case "zoom": return a.getString(R.string.ll_zoom);
             case "exposure_compensation": return a.getString(R.string.ll_exposure_compensation);
             case "manual_iso_and_shutter": return a.getString(R.string.ll_manual_iso_and_shutter);
@@ -292,9 +324,12 @@ final class CameraUi {
         lp.setMargins(dp(3),dp(2),dp(3),dp(2));box.addView(v,lp);action(v,fn);return v;
     }
     void refresh(){
+        int systemUi=a.live?View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY:0;
+        View decor=a.getWindow().getDecorView();
+        if(decor.getSystemUiVisibility()!=systemUi)decor.setSystemUiVisibility(systemUi);
         tallyLight.refresh();
         setup.setVisibility(a.live?View.GONE:View.VISIBLE);
-        liveOverlay.setVisibility(a.live?View.VISIBLE:View.GONE);
+        liveOverlay.setVisibility(a.live?(idleCover.getVisibility()==View.VISIBLE?View.INVISIBLE:View.VISIBLE):View.GONE);
         if(!a.live)trayOpen=false;
         boolean professional=a.live && a.proInterface;
         topBar.setVisibility(professional?View.GONE:View.VISIBLE);
@@ -305,7 +340,7 @@ final class CameraUi {
             target.addView(tray);
         }
         tabStrip.setVisibility(professional?View.GONE:View.VISIBLE);
-        chooseLens.setVisibility(professional && selected.equals("Zoom")?View.VISIBLE:View.GONE);
+        if(!trayOpen)pickingWhite=false;
         pro.showing(professional);
         boolean attached=a.peer!=null;
         boolean interrupted=a.paused && a.hold.reason().equals("camera");
@@ -321,7 +356,9 @@ final class CameraUi {
         if(a.feed!=null){
             cameraTitle.setText(t(a.feed.isFront()?"Front camera":"Rear camera")+"   ›");
             cameraDetails.setText(a.feed.resolution()+"   ·   "+a.feed.fps+" fps   ·   "+a.feed.codec.toUpperCase(Locale.ROOT)+(a.feed.color.equals("hlg")?"   ·   HDR":""));
-            lens.setText(String.format(Locale.ROOT,"%.1f×",a.feed.zoom));
+            lens.setText(zoomLabel(a.feed.zoom*a.feed.lensFactor(a.feed.lens)));
+            lens.setContentDescription(t("Zoom")+" "+lens.getText());
+            standard.syncLens();
         }
         updating=true;microphone.setChecked(a.audioMode==0);reference.setChecked(a.audioMode==1);updating=false;
         micSource.setVisibility(a.audioMode==0?View.VISIBLE:View.GONE);
@@ -331,12 +368,18 @@ final class CameraUi {
         syncPill.setText(t(locked?"Sync locked":measuring?"Measuring sync":"Recalibrating")+(locked?"  ↻":""));
         syncPill.setTextColor(locked?GREEN:measuring?BLUE:AMBER);
         syncPill.setEnabled(locked);
-        liveStatus.setText("●  "+t(state)); liveStatus.setTextColor(tone);
+        String liveLabel=state.equals("Waiting")?a.getString(R.string.waiting_obs):t(state);
+        android.text.SpannableString status=new android.text.SpannableString("●  "+liveLabel+"   ﹀");
+        status.setSpan(new android.text.style.ForegroundColorSpan(tone),0,1,0);
+        status.setSpan(new android.text.style.ForegroundColorSpan(0x99ffffff),status.length()-1,status.length(),0);
+        liveStatus.setTextColor(Color.WHITE);liveStatus.setText(status);
+        int maxStatus=liveOverlay.getWidth()-liveOverlay.getPaddingLeft()-liveOverlay.getPaddingRight()-dp(104);
+        if(maxStatus>0)liveStatus.setMaxWidth(maxStatus);
         pause.setEnabled(!interrupted);pause.setAlpha(interrupted?.55f:1f);
-        pause.setText(a.paused?"▶":"Ⅱ");pause.setContentDescription(t(a.paused?"Resume":"Pause"));
+        standard.icon(pause,a.paused?R.drawable.ic_live_play:R.drawable.ic_live_pause,44,22,a.paused?BLUE:StandardControls.BUTTON);pause.setContentDescription(t(a.paused?"Resume":"Pause"));
         tray.setVisibility(trayOpen?View.VISIBLE:View.GONE);
         if(trayOpen)syncDial();
-        opener.setText(trayOpen?"⌄":"⌃");
+        standard.stylePanel();
     }
     String selected="EV";
     final Map<String,TextView> tabs=new LinkedHashMap<>();
@@ -347,9 +390,9 @@ final class CameraUi {
         strip.setHorizontalScrollBarEnabled(false);strip.setFillViewport(true);
         tray.addView(strip,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout choices=new LinearLayout(a);choices.setGravity(Gravity.CENTER);strip.addView(choices);
-        for(String key:new String[]{"Focus","WB","EV","ISO","Shutter"}){
+        for(String key:new String[]{"Zoom","Focus","WB","Tint","EV","ISO","Shutter","Torch"}){
             TextView choice=text(t(key),14,Color.WHITE,true);choice.setGravity(Gravity.CENTER);choice.setMinHeight(dp(44));choice.setPadding(dp(7),0,dp(7),0);
-            tabs.put(key,choice);choices.addView(choice);action(choice,()->{selected=key;syncDial();});
+            tabs.put(key,choice);choices.addView(choice);action(choice,()->{selected=key;pickingWhite=false;syncDial();});
         }
         value=text("",15,YELLOW,true);value.setGravity(Gravity.CENTER);tray.addView(value);
         dial=new SeekBar(a);dial.setMax(100);dial.setProgressTintList(ColorStateList.valueOf(YELLOW));dial.setThumbTintList(ColorStateList.valueOf(YELLOW));dial.setContentDescription(t("Camera controls"));
@@ -359,17 +402,20 @@ final class CameraUi {
             public void onStopTrackingTouch(SeekBar s){}
             public void onProgressChanged(SeekBar s,int i,boolean user){if(user && a.feed!=null)adjust(i/100.);}
         });
+        extraStrip=new HorizontalScrollView(a);extraStrip.setHorizontalScrollBarEnabled(false);
+        extraStrip.setFillViewport(true);extras=new LinearLayout(a);extras.setGravity(Gravity.CENTER);
+        extraStrip.addView(extras);tray.addView(extraStrip,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout actions=new LinearLayout(a);actions.setGravity(Gravity.CENTER);tray.addView(actions);
         chooseLens=chip(actions,t("Lens"),GLASS,Color.WHITE,()->{
-            if(a.feed!=null)a.choose(t("Lens"),a.feed.lenses.keySet().toArray(new String[0]),
-                    v->a.command(Json.object("cmd","selectLens","label",v)));
+            pickLens();
         });
         autoDial=chip(actions,t("Auto"),GLASS,Color.WHITE,()->{
             if(selected.equals("Focus")) a.command(Json.object("cmd","focus","mode","auto"));
             else if(selected.equals("Zoom")) a.command(Json.object("cmd","zoom","value",1));
             else if(selected.equals("WB") || selected.equals("Tint")) a.command(Json.object("cmd","white_balance","mode","auto"));
+            else if(selected.equals("Torch")) toggleTorch();
             else if(selected.equals("EV")) a.command(Json.object("cmd","exposure_bias","value",0));
-            else a.command(Json.object("cmd","exposure","mode","auto"));
+            else a.command(Json.object("cmd","sensor_dial","parameter",selected,"fixed",false));
             syncDial();
         });
         lockDial=chip(actions,t("Lock"),GLASS,Color.WHITE,()->{
@@ -379,6 +425,51 @@ final class CameraUi {
         });
         syncDial();
     }
+    static String zoomLabel(double zoom){
+        return (Math.abs(zoom-Math.rint(zoom))<.005?Long.toString(Math.round(zoom)):String.format(Locale.ROOT,"%.1f",zoom))+"×";
+    }
+    void toggleTorch(){
+        CameraFeed f=a.feed;if(f!=null && f.hasTorch())a.command(Json.object("cmd","flashlight","on",!f.torch));
+    }
+    void openTorchDial(){
+        if(a.feed==null || a.feed.dialRange("Torch")==null)return;
+        selected="Torch";trayOpen=true;refresh();
+    }
+    void pickLens(){
+        CameraFeed f=a.feed;if(f==null)return;
+        ChoiceSheet sheet=new ChoiceSheet(this);sheet.page("Lens",null);
+        for(String name:f.lenses.keySet()){
+            sheet.row(name,zoomLabel(f.lensFactor(name)),name.equals(f.lens),()->{
+                if(!name.equals(f.lens))a.command(Json.object("cmd","selectLens","label",name));
+                sheet.dialog.dismiss();
+            });
+        }
+        sheet.show();
+    }
+    private void syncExtras(CameraFeed f){
+        if(!selected.equals("WB") && !selected.equals("Tint"))pickingWhite=false;
+        String key=f.lens+"/"+f.color+"/"+selected+"/"+f.faceFocus+"/"+f.naturalMotion+"/"+pickingWhite;
+        if(key.equals(extraKey))return;
+        extraKey=key;extras.removeAllViews();
+        if(selected.equals("Zoom")){
+            for(double step:new double[]{1,2,3,5,10})if(step<=f.maxZoom())
+                chip(extras,zoomLabel(step*f.lensFactor(f.lens)),GLASS,Color.WHITE,()->a.command(Json.object("cmd","zoom","value",step)));
+        }else if(selected.equals("WB") || selected.equals("Tint")){
+            for(int k:new int[]{3200,4300,5600})
+                chip(extras,k+" K",GLASS,Color.WHITE,()->a.command(Json.object("cmd","white_balance","mode","locked","temperature",k,"tint",0)));
+            if(a.feed.color.equals("sdr"))chip(extras,t("Calibrate"),GLASS,pickingWhite?YELLOW:Color.WHITE,()->{
+                pickingWhite=!pickingWhite;syncDial();
+                if(pickingWhite)Toast.makeText(a,a.getString(R.string.sample_neutral),Toast.LENGTH_SHORT).show();
+            });
+        }else if(selected.equals("Shutter") && f.color.equals("sdr")){
+            chip(extras,a.getString(R.string.natural_motion),GLASS,f.naturalMotion?YELLOW:Color.WHITE,
+                    ()->a.command(Json.object("cmd","natural_motion","on",!f.naturalMotion)));
+        }else if(selected.equals("Focus") && f.supportsFaceFocus()){
+            chip(extras,t("Face-priority focus"),GLASS,f.faceFocus?YELLOW:Color.WHITE,
+                    ()->a.command(Json.object("cmd","focus","faces",!f.faceFocus)));
+        }
+        extraStrip.setVisibility(extras.getChildCount()==0?View.GONE:View.VISIBLE);
+    }
     String lockTarget(){
         if(selected.equals("WB") || selected.equals("Tint"))return "whiteBalance";
         return selected.equals("Focus")?"focus":"exposure";
@@ -387,7 +478,7 @@ final class CameraUi {
         switch(lockTarget()){
             case "focus":return f.focus>=0;
             case "whiteBalance":return f.whiteLocked;
-            default:return f.exposureLocked || f.manualActive();
+            default:return f.exposureFixed();
         }
     }
     void syncDial(){
@@ -407,17 +498,20 @@ final class CameraUi {
         }
         Range<Double> range=f.dialRange(selected);
         dial.setEnabled(range!=null);
+        chooseLens.setVisibility(selected.equals("Zoom")?View.VISIBLE:View.GONE);
+        if(a.proInterface)syncExtras(f);else extraKey="";
         if(range==null){value.setText(t("Auto"));return;}
         boolean canLock=selected.equals("Focus") || (selected.equals("WB") || selected.equals("Tint"))
                 && Boolean.TRUE.equals(f.info.get(android.hardware.camera2.CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE))
                 || selected.equals("EV") && Boolean.TRUE.equals(f.info.get(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE));
         lockDial.setVisibility(canLock?View.VISIBLE:View.GONE);
         lockDial.setText(t(dialLocked(f)?"Unlock":"Lock"));
-        autoDial.setText(selected.equals("Zoom")?"1×":t("Auto"));
+        autoDial.setText(selected.equals("Zoom")?zoomLabel(f.lensFactor(f.lens)):selected.equals("Torch")?t(f.torch?"Off":"On"):t("Auto"));
         double reading;
         switch(selected){
             case "Zoom":reading=f.zoom;break;
             case "Tint":reading=f.tint;break;
+            case "Torch":reading=f.torch?f.torchLevel:0;break;
             case "Focus": reading=f.focus>=0?f.focus:f.measuredFocus;break;
             case "WB": reading=f.temperature>0?f.temperature:5000;break;
             case "ISO": reading=f.iso>0?f.iso:f.measuredIso;break;
@@ -429,11 +523,13 @@ final class CameraUi {
         if(selected.equals("ISO") || selected.equals("Shutter"))progress=Math.log(actual/low)/Math.log(high/low);
         if(selected.equals("Shutter"))progress=1-progress;
         dial.setProgress((int)Math.round(progress*100));
-        if(selected.equals("Zoom"))value.setText(String.format(Locale.ROOT,"%.2f×",reading));
+        if(standard!=null)standard.stylePanel();
+        if(selected.equals("Torch"))value.setText(Math.round(100*reading/high)+"%");
+        else if(selected.equals("Zoom"))value.setText(String.format(Locale.ROOT,"%.2f×",reading*f.lensFactor(f.lens)));
         else if(selected.equals("Tint"))value.setText(String.format(Locale.ROOT,"%+.0f",reading));
         else if(selected.equals("EV"))value.setText(String.format(Locale.ROOT,"%+.1f EV",reading));
         else if(selected.equals("Focus"))value.setText(f.focus<0?t("Auto"):String.format(Locale.ROOT,"%.2f",reading));
-        else if(selected.equals("WB"))value.setText(f.temperature<=0?t("Auto"):Math.round(reading)+" K");
+        else if(selected.equals("WB"))value.setText(f.sampledGains!=null?a.getString(R.string.sample_done):f.temperature<=0?t("Auto"):Math.round(reading)+" K");
         else if(selected.equals("ISO"))value.setText("ISO "+Math.round(reading));
         else value.setText("1/"+Math.round(1e9/Math.max(1,reading)));
     }
@@ -444,7 +540,8 @@ final class CameraUi {
         double low=range.getLower(),high=range.getUpper();
         double linear=low+fraction*(high-low);
         JSONObject j;
-        if(selected.equals("Zoom"))j=Json.object("cmd","zoom","value",linear);
+        if(selected.equals("Torch"))j=Json.object("cmd","flashlight","on",Math.round(linear)>0,"strength",Math.max(1,Math.round(linear)));
+        else if(selected.equals("Zoom"))j=Json.object("cmd","zoom","value",linear);
         else if(selected.equals("Tint"))j=Json.object("cmd","white_balance","mode","locked","temperature",f.temperature>0?f.temperature:5000,"tint",linear);
         else if(selected.equals("Focus"))j=Json.object("cmd","focus","mode","locked","lensPosition",linear);
         else if(selected.equals("WB"))j=Json.object("cmd","white_balance","mode","locked","temperature",Math.round(linear),"tint",f.tint);
@@ -454,7 +551,7 @@ final class CameraUi {
             long ns=f.shutter>0?f.shutter:f.measuredShutter;
             if(selected.equals("ISO"))iso=Math.round(low*Math.pow(high/low,fraction));
             else ns=Math.round(low*Math.pow(high/low,1-fraction));
-            j=Json.object("cmd","exposure","mode","manual","iso",iso,"shutterSeconds",ns/1e9);
+            j=Json.object("cmd","sensor_dial","parameter",selected,"fixed",true,"value",selected.equals("ISO")?iso:ns);
         }
         a.command(j);
     }

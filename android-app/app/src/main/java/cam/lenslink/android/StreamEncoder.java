@@ -18,8 +18,17 @@ final class StreamEncoder implements AutoCloseable {
     private int currentBitrate;
     private boolean running;
     private byte[] headers = new byte[0];
+    static String encoderName(String mime,int width,int height,int fps,boolean hdr) {
+        MediaFormat spec=MediaFormat.createVideoFormat(mime,width,height);
+        spec.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        spec.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
+        if(hdr)spec.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10);
+        return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(spec);
+    }
     StreamEncoder(String mime, int width, int height, int fps, int bitrate, boolean hdr, Handler thread, Output output) throws Exception {
-        codec = MediaCodec.createEncoderByType(mime);
+        String name=encoderName(mime,width,height,fps,hdr);
+        if(name==null)throw new IllegalArgumentException("Encoder unavailable for "+width+"×"+height+" @ "+fps);
+        codec = MediaCodec.createByCodecName(name);
         try {
             maxBitrate=codec.getCodecInfo().getCapabilitiesForType(mime).getVideoCapabilities().getBitrateRange().getUpper();
             currentBitrate=Math.min(bitrate,maxBitrate);

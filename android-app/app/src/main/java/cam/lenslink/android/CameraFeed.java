@@ -19,14 +19,21 @@ final class CameraFeed implements AutoCloseable {
     final android.content.SharedPreferences preferences;
     final Handler handler;
     final Map<String,String> lenses = new LinkedHashMap<>();
+    private final Map<String,Double> fieldsOfView=new LinkedHashMap<>();
     CameraCharacteristics info;
     String lens;
+    CaptureRates captureRates;
+    private boolean constrained;
     int width = 1920, height = 1080, fps = 30;
     String codec = "h264", quality = "maximum", color = "sdr";
     double zoom = 1, ev, focus = -1;
     double reframeZoom = 1, x = .5, y = .5;
     boolean torch, exposureLocked, whiteLocked, stabilization;
+    boolean isoFixed,shutterFixed,naturalMotion;
+    int torchLevel=1;
     int iso, measuredIso=200;
+    RggbChannelVector lastGains, sampledGains;
+    ColorSpaceTransform lastMatrix, sampledMatrix;
     long measuredShutter=10000000L;
     double measuredFocus=.5, temperature=0, tint=0;
     String flicker="auto";
@@ -40,6 +47,12 @@ final class CameraFeed implements AutoCloseable {
             if(sensitivity!=null) measuredIso=sensitivity;
             if(duration!=null) measuredShutter=duration;
             if(distance!=null && nearestFocus()>0) measuredFocus=1-distance/nearestFocus();
+            lastGains=result.get(CaptureResult.COLOR_CORRECTION_GAINS);
+            lastMatrix=result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
+            if(Objects.equals(sent.get(CONTROL_AWB_MODE),CONTROL_AWB_MODE_OFF)){
+                if(lastGains==null)lastGains=sent.get(COLOR_CORRECTION_GAINS);
+                if(lastMatrix==null)lastMatrix=sent.get(COLOR_CORRECTION_TRANSFORM);
+            }
             updateMetering(result);
         }
     };
@@ -74,20 +87,54 @@ final class CameraFeed implements AutoCloseable {
             boolean front = Objects.equals(c.get(CameraCharacteristics.LENS_FACING), CameraCharacteristics.LENS_FACING_FRONT);
             String name = (front ? "Front " : "Rear ") + id;
             lenses.put(name, id);
+            float[] focal=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            android.util.SizeF sensor=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+            if(focal!=null && focal.length>0 && sensor!=null && sensor.getWidth()>0 && focal[0]>0)
+                fieldsOfView.put(name,focal[0]/(double)sensor.getWidth());
             if (lens == null || (!front && isFront())) select(name);
         }
         String preferred=preferences.getString("lens","");
-        if(lenses.containsKey(preferred)) select(preferred);
+        if(rememberSettings() && lenses.containsKey(preferred)) select(preferred);
         if (lens == null) throw new IllegalStateException("No camera available");
         if (!sizes().contains(new Size(width,height))) {
             Size size = sizes().stream().filter(s -> s.getWidth() <= 1920).findFirst().orElse(sizes().get(0));
             width = size.getWidth(); height = size.getHeight();
         }
+        restoreFormat();
+    }
+    private void restoreFormat() {
+        if(!rememberSettings())return;
+        Size saved = new Size(preferences.getInt("videoWidth",width), preferences.getInt("videoHeight",height));
+        String savedCodec = preferences.getString("videoCodec",codec), savedColor = preferences.getString("videoColor",color);
+        int rate = preferences.getInt("videoFps",fps);
+        if (supportsFormat(saved,rate,savedCodec,savedColor)) {
+            width=saved.getWidth();height=saved.getHeight();fps=rate;codec=savedCodec;color=savedColor;
+            if(manualExposure())updateExposureMode();
+        }
+    }
+    boolean rememberSettings(){return preferences.getBoolean("rememberSettings",true);}
+    void rememberFormat() {
+        if(!rememberSettings())return;
+        preferences.edit().putInt("videoWidth",width).putInt("videoHeight",height).putInt("videoFps",fps)
+                .putString("videoCodec",codec).putString("videoColor",color).apply();
+    }
+    double lensFactor(String name){
+        String side=name.startsWith("Front ")?"Front ":"Rear ";
+        for(Map.Entry<String,Double> entry:fieldsOfView.entrySet())if(entry.getKey().startsWith(side))
+            return fieldsOfView.getOrDefault(name,entry.getValue())/entry.getValue();
+        return 1;
     }
     boolean isFront() { return Objects.equals(info.get(CameraCharacteristics.LENS_FACING), CameraCharacteristics.LENS_FACING_FRONT); }
     void select(String name) throws CameraAccessException {
         info = manager.getCameraCharacteristics(lenses.get(name));
         lens = name;
+        captureRates = new CaptureRates(info);
+        lastGains=sampledGains=null;lastMatrix=sampledMatrix=null;
+        torchLevel=1;
+        if(Build.VERSION.SDK_INT>=35 && maxTorch()>1){
+            Integer level=info.get(CameraCharacteristics.FLASH_TORCH_STRENGTH_DEFAULT_LEVEL);
+            if(level!=null)torchLevel=level;
+        }
         clearMetering();
         int[] detectors=info.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES);
         faceMode=STATISTICS_FACE_DETECT_MODE_OFF;
@@ -98,26 +145,46 @@ final class CameraFeed implements AutoCloseable {
         faceFocus=preferences.getBoolean("faceFocus",true);
         reframeZoom = 1; x = .5; y = .5;
         zoom = 1; ev = 0; focus = -1; iso = 0; shutter = 0;
+        isoFixed=false;shutterFixed=false;naturalMotion=false;
         temperature=0; tint=0; focusSequence++; torch = false; exposureLocked = false; whiteLocked = false;
         try {
-            JSONObject saved = new JSONObject(preferences.getString("controls."+name,"{}"));
+            JSONObject saved = new JSONObject(rememberSettings()?preferences.getString("controls."+name,"{}"):"{}");
             zoom = Math.max(1, Math.min(maxZoom(),saved.optDouble("zoom",1)));
             ev = saved.optDouble("ev",0);
             focus = saved.optDouble("focus",-1);
-            if(manualExposure()) {
+            if(hasManualSensor()) {
                 iso = saved.optInt("iso",0);
                 shutter = saved.optLong("shutter",0);
+                isoFixed=saved.optBoolean("isoFixed",iso>0);
+                shutterFixed=saved.optBoolean("shutterFixed",shutter>0);
+                naturalMotion=saved.optBoolean("naturalMotion",false);
             }
             temperature = saved.optDouble("kelvin",0);
             tint = saved.optDouble("tint",0);
             whiteLocked = saved.optBoolean("whiteLocked",false);
+            JSONArray gains=saved.optJSONArray("sampleGains"),matrix=saved.optJSONArray("sampleMatrix");
+            if(whiteLocked && gains!=null && matrix!=null && gains.length()==4 && matrix.length()==18){
+                int[] elements=new int[18];for(int i=0;i<18;i++)elements[i]=matrix.getInt(i);
+                sampledMatrix=new ColorSpaceTransform(elements);
+                sampledGains=new RggbChannelVector((float)gains.getDouble(0),(float)gains.getDouble(1),
+                        (float)gains.getDouble(2),(float)gains.getDouble(3));
+            }
             stabilization = saved.optBoolean("stabilization",false);
             flicker = saved.optString("flicker","auto");
         } catch (JSONException ignored) { /* Older settings may have no lens profile. */ }
+        if(manualExposure())updateExposureMode();
     }
     void rememberLens() {
+        if(!rememberSettings())return;
         JSONObject values = Json.object("zoom",zoom,"ev",ev,"focus",focus,"iso",iso,"shutter",shutter,
+                "isoFixed",isoFixed,"shutterFixed",shutterFixed,"naturalMotion",naturalMotion,
                 "kelvin",temperature,"tint",tint,"whiteLocked",whiteLocked,"stabilization",stabilization,"flicker",flicker);
+        if(sampledGains!=null && sampledMatrix!=null){
+            int[] matrix=new int[18];sampledMatrix.copyElements(matrix,0);
+            float[] gains=new float[4];sampledGains.copyTo(gains,0);
+            try{values.put("sampleMatrix",new JSONArray(matrix));values.put("sampleGains",new JSONArray(gains));}
+            catch(JSONException invalid){throw new IllegalStateException(invalid);}
+        }
         preferences.edit().putString("controls."+lens,values.toString()).putString("lens",lens).apply();
     }
     List<Size> sizes() {
@@ -131,34 +198,37 @@ final class CameraFeed implements AutoCloseable {
         if(Build.VERSION.SDK_INT<33) return false;
         DynamicRangeProfiles profiles=info.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES);
         if(profiles==null || !profiles.getSupportedProfiles().contains(DynamicRangeProfiles.HLG10)) return false;
-        MediaFormat format=MediaFormat.createVideoFormat("video/hevc",width,height);
-        format.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10);
-        return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)!=null;
+        return true;
     }
     boolean supportsFormat(Size size,int rate,String selectedCodec) {
-        if(!sizes().contains(size)) return false;
-        Range<Integer>[] ranges=info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
-        if(ranges==null || Arrays.stream(ranges).noneMatch(r->r.getUpper()==rate)) return false;
-        long duration=info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP).getOutputMinFrameDuration(MediaCodec.class,size);
-        if(duration>0 && duration*rate>1010000000L) return false;
-        MediaFormat format=MediaFormat.createVideoFormat(selectedCodec.equals("hevc")?"video/hevc":"video/avc",size.getWidth(),size.getHeight());
-        format.setInteger(MediaFormat.KEY_FRAME_RATE,rate);
-        return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)!=null;
+        return supportsFormat(size,rate,selectedCodec,color);
+    }
+    boolean supportsFormat(Size size,int rate,String selectedCodec,String selectedColor) {
+        if(!sizes().contains(size))return false;
+        boolean hdr=selectedColor.equals("hlg");
+        if(hdr && (!selectedCodec.equals("hevc") || !hlgAvailable()))return false;
+        if(captureRates.regularRange(size,rate)==null && (hdr || !captureRates.highSpeedSupports(size,rate)))return false;
+        return StreamEncoder.encoderName(selectedCodec.equals("hevc")?"video/hevc":"video/avc",
+                size.getWidth(),size.getHeight(),rate,hdr)!=null;
     }
     AdaptiveBitrate bitrate;
     int previewWidth=1920,previewHeight=1080;
     void choosePreviewSize(int viewWidth,int viewHeight) {
         StreamConfigurationMap map=info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        Size outputSize=new Size(width,height);
+        if(captureRates.regularRange(outputSize,fps)==null && captureRates.highSpeedSupports(outputSize,fps)){
+            previewWidth=width;previewHeight=height;return;
+        }
         Size[] sizes=map.getOutputSizes(android.graphics.SurfaceTexture.class);
         int maxWidth=Math.min(width,Math.min(1920,Math.max(viewWidth,viewHeight)));
         Size best=null;
         // Same framing as the encoded image, with no second full-resolution 4K stream.
         for(Size item:sizes){
-            if((long)item.getWidth()*height!=(long)item.getHeight()*width)continue;
+            if((long)item.getWidth()*height!=(long)item.getHeight()*width || !captureRates.previewSupports(item,fps))continue;
             if(best==null || (item.getWidth()<=maxWidth && (best.getWidth()>maxWidth || item.getWidth()>best.getWidth()))
                     || (best.getWidth()>maxWidth && item.getWidth()<best.getWidth()))best=item;
         }
-        if(best==null)best=Arrays.stream(sizes).min(Comparator.comparingDouble(item->
+        if(best==null)best=Arrays.stream(sizes).filter(item->captureRates.previewSupports(item,fps)).min(Comparator.comparingDouble(item->
                 Math.abs((double)item.getWidth()/item.getHeight()-(double)width/height))).orElse(new Size(width,height));
         previewWidth=best.getWidth();previewHeight=best.getHeight();
     }
@@ -167,6 +237,10 @@ final class CameraFeed implements AutoCloseable {
             throw new SecurityException("Camera permission required");
         close();
         final int token = generation;
+        Size size=new Size(width,height);
+        Range<Integer> normal=captureRates.regularRange(size,fps);
+        constrained=normal==null && captureRates.highSpeedSupports(size,fps);
+        Range<Integer> target=constrained?new Range<>(fps,fps):normal;
         bitrate=new AdaptiveBitrate(height,fps,codec.equals("hevc"),color.equals("hlg"),quality.equals("maximum"));
         encoder = new StreamEncoder(codec.equals("hevc") ? "video/hevc" : "video/avc",
                 width, height, fps, bitrate.current, color.equals("hlg"), handler, output);
@@ -176,6 +250,7 @@ final class CameraFeed implements AutoCloseable {
                 camera = opened;
                 try {
                     request = opened.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+                    if(target!=null)request.set(CONTROL_AE_TARGET_FPS_RANGE,target);
                     if(!videoHeld)request.addTarget(encoder.input);
                     List<Surface> surfaces = new ArrayList<>();
                     surfaces.add(encoder.input);
@@ -185,23 +260,26 @@ final class CameraFeed implements AutoCloseable {
                         public void onConfigured(CameraCaptureSession active) {
                             if (token != generation) { active.close(); return; }
                             session = active;
-                            try { apply(); } catch (Exception error) { output.failure(error.toString()); }
+                            try { apply(); rememberFormat(); } catch (Exception error) { output.failure(error.toString()); }
                         }
                         public void onConfigureFailed(CameraCaptureSession active) {
                             if (token == generation) output.failure("Capture format unavailable");
                         }
                     };
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        List<OutputConfiguration> outputs = new ArrayList<>();
-                        for (Surface surface : surfaces) {
-                            OutputConfiguration cfg = new OutputConfiguration(surface);
+                    List<OutputConfiguration> outputs = new ArrayList<>();
+                    for (Surface surface : surfaces) {
+                        OutputConfiguration cfg = new OutputConfiguration(surface);
+                        if (Build.VERSION.SDK_INT >= 33) {
                             cfg.setTimestampBase(OutputConfiguration.TIMESTAMP_BASE_MONOTONIC);
                             if(color.equals("hlg")) cfg.setDynamicRangeProfile(DynamicRangeProfiles.HLG10);
-                            outputs.add(cfg);
                         }
-                        opened.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
-                                outputs, handler::post, callback));
-                    } else opened.createCaptureSession(surfaces,callback,handler);
+                        outputs.add(cfg);
+                    }
+                    SessionConfiguration config=new SessionConfiguration(constrained?
+                            SessionConfiguration.SESSION_HIGH_SPEED:SessionConfiguration.SESSION_REGULAR,
+                            outputs, handler::post, callback);
+                    if(target!=null)config.setSessionParameters(request.build());
+                    opened.createCaptureSession(config);
                 } catch (Exception error) { output.failure(error.toString()); }
             }
             public void onDisconnected(CameraDevice d) { d.close(); if(token == generation)output.cameraUnavailable(); }
@@ -215,7 +293,12 @@ final class CameraFeed implements AutoCloseable {
         }, handler);
     }
     private void repeatCapture() throws CameraAccessException {
-        if(!videoHeld || hasPreview)session.setRepeatingRequest(request.build(),readings,handler);
+        if(videoHeld && !hasPreview)return;
+        CaptureRequest frame=request.build();
+        if(session instanceof CameraConstrainedHighSpeedCaptureSession){
+            CameraConstrainedHighSpeedCaptureSession fast=(CameraConstrainedHighSpeedCaptureSession)session;
+            fast.setRepeatingBurst(fast.createHighSpeedRequestList(frame),readings,handler);
+        }else session.setRepeatingRequest(frame,readings,handler);
     }
 
     void holdVideo(boolean hold) throws CameraAccessException {
@@ -231,9 +314,35 @@ final class CameraFeed implements AutoCloseable {
     private <T> void set(CaptureRequest.Key<T> key, T value) {
         if (info.getAvailableCaptureRequestKeys().contains(key)) request.set(key,value);
     }
-    private float maxZoom() { Float value = info.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM); return value == null ? 1 : value; }
+    float maxZoom() { Float value = info.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM); return value == null ? 1 : value; }
     private float nearestFocus() { Float value = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE); return value == null ? 0 : value; }
     private static int bound(int value,int low,int high) { return Math.max(low,Math.min(value,high)); }
+    boolean exposureFixed(){ return exposureLocked || (isoFixed && shutterFixed); }
+    boolean softwareMeter(){
+        return !constrained && color.equals("sdr") && manualActive() && !exposureLocked && (!isoFixed || !shutterFixed);
+    }
+    long autoShutterLimit(){
+        long longest=1000000000L/fps;
+        if(!naturalMotion)return longest;
+        long cap=longest/2;
+        if(flicker.equals("50") || flicker.equals("60")){
+            long period=1000000000L/(2*Integer.parseInt(flicker));
+            long cycles=Math.min(Math.round(cap/(double)period),longest/period);
+            if(cycles>0)cap=cycles*period;
+        }
+        return cap;
+    }
+    void updateExposureMode(){
+        if(!color.equals("sdr") && (isoFixed || shutterFixed)){isoFixed=true;shutterFixed=true;}
+        if(!isoFixed && !shutterFixed && (!naturalMotion || !color.equals("sdr"))){
+            iso=0;shutter=0;return;
+        }
+        Range<Double> ir=dialRange("ISO"),sr=dialRange("Shutter");
+        if(ir==null || sr==null)return;
+        iso=(int)Math.round(ir.clamp((double)(iso>0?iso:measuredIso)));
+        shutter=Math.round(sr.clamp((double)(shutter>0?shutter:measuredShutter)));
+        if(!shutterFixed)shutter=Math.round(sr.clamp((double)Math.min(shutter,autoShutterLimit())));
+    }
     boolean manualActive(){ return iso>0 && shutter>0; }
 
     void setGestureZoom(double value) throws CameraAccessException {
@@ -265,7 +374,7 @@ final class CameraFeed implements AutoCloseable {
         tapPoint=uv; pinnedPoint=pinned;
         if(tracksFocus){focusSequence++; focus=-1;}
         apply();
-        if(tracksFocus && Objects.equals(request.get(CONTROL_AF_MODE),CONTROL_AF_MODE_AUTO)) {
+        if(!constrained && tracksFocus && Objects.equals(request.get(CONTROL_AF_MODE),CONTROL_AF_MODE_AUTO)) {
             set(CONTROL_AF_TRIGGER,CONTROL_AF_TRIGGER_START);
             try{session.capture(request.build(),readings,handler);}
             finally{set(CONTROL_AF_TRIGGER,CONTROL_AF_TRIGGER_IDLE);}
@@ -343,9 +452,6 @@ final class CameraFeed implements AutoCloseable {
     }
     void apply() throws CameraAccessException {
         if (session == null) return;
-        Range<Integer>[] ranges = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
-        if (ranges != null) Arrays.stream(ranges).filter(r -> r.getUpper() == fps)
-                .max(Comparator.comparingInt((Range<Integer> r) -> r.getLower().intValue())).ifPresent(r -> set(CONTROL_AE_TARGET_FPS_RANGE,r));
         Rect area = sensorArea();
         zoom = Math.max(1,Math.min(maxZoom(),zoom));
         SensorCrop crop = SensorCrop.calculate(area.width(), area.height(), width, height,
@@ -373,6 +479,7 @@ final class CameraFeed implements AutoCloseable {
         }
         if (Boolean.TRUE.equals(info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)))
             set(FLASH_MODE,torch ? FLASH_MODE_TORCH : FLASH_MODE_OFF);
+        if(Build.VERSION.SDK_INT>=35 && maxTorch()>1)set(FLASH_STRENGTH_LEVEL,torch?torchLevel:null);
         boolean manual = manualExposure() && iso > 0 && shutter > 0;
         set(CONTROL_AE_MODE,manual ? CONTROL_AE_MODE_OFF : CONTROL_AE_MODE_ON);
         if (manual) {
@@ -393,7 +500,13 @@ final class CameraFeed implements AutoCloseable {
                 "60".equals(flicker)?CONTROL_AE_ANTIBANDING_MODE_60HZ:"off".equals(flicker)?CONTROL_AE_ANTIBANDING_MODE_OFF:CONTROL_AE_ANTIBANDING_MODE_AUTO;
         int[] options=info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES);
         if(options!=null && Arrays.stream(options).anyMatch(v->v==flickerMode)) set(CONTROL_AE_ANTIBANDING_MODE,flickerMode);
-        if(temperature>0 && supportsManualColor()) {
+        if(sampledGains!=null && sampledMatrix!=null && supportsManualColor()){
+            set(CONTROL_AWB_LOCK,false);
+            set(CONTROL_AWB_MODE,CONTROL_AWB_MODE_OFF);
+            set(COLOR_CORRECTION_MODE,COLOR_CORRECTION_MODE_TRANSFORM_MATRIX);
+            set(COLOR_CORRECTION_GAINS,sampledGains);
+            set(COLOR_CORRECTION_TRANSFORM,sampledMatrix);
+        }else if(temperature>0 && supportsManualColor()) {
             set(CONTROL_AWB_LOCK,false);
             set(CONTROL_AWB_MODE,CONTROL_AWB_MODE_OFF);
             set(COLOR_CORRECTION_MODE,COLOR_CORRECTION_MODE_TRANSFORM_MATRIX);
@@ -409,8 +522,59 @@ final class CameraFeed implements AutoCloseable {
         } else set(CONTROL_AWB_MODE,CONTROL_AWB_MODE_AUTO);
         repeatCapture();
     }
+    // The sample is in display RGB; undo the current colour transform before
+    // applying channel ratios to the sensor gains of the frame we sampled.
+    boolean balanceSample(double[] rgb) throws CameraAccessException {
+        if(!supportsManualColor() || lastMatrix==null || lastGains==null)return false;
+        float[] matrix=new float[9];
+        for(int row=0;row<3;row++)for(int col=0;col<3;col++)matrix[row*3+col]=lastMatrix.getElement(col,row).floatValue();
+        android.graphics.Matrix transform=new android.graphics.Matrix(),inverse=new android.graphics.Matrix();
+        transform.setValues(matrix);
+        if(!transform.invert(inverse))return false;
+        inverse.getValues(matrix);
+        double mean=(rgb[0]+rgb[1]+rgb[2])/3;
+        double[] ratio=new double[3];
+        for(int i=0;i<3;i++){
+            int n=i*3;
+            double observed=rgb[0]*matrix[n]+rgb[1]*matrix[n+1]+rgb[2]*matrix[n+2];
+            double neutral=mean*(matrix[n]+matrix[n+1]+matrix[n+2]);
+            if(observed<=0 || neutral<=0)return false;
+            ratio[i]=neutral/observed;
+        }
+        double r=lastGains.getRed()*ratio[0],ge=lastGains.getGreenEven()*ratio[1];
+        double go=lastGains.getGreenOdd()*ratio[1],b=lastGains.getBlue()*ratio[2];
+        double unit=Math.min(Math.min(r,b),Math.min(ge,go));
+        if(!Double.isFinite(unit) || unit<=0 || Math.max(Math.max(r,b),Math.max(ge,go))/unit>8)return false;
+        sampledGains=new RggbChannelVector((float)(r/unit),(float)(ge/unit),(float)(go/unit),(float)(b/unit));
+        sampledMatrix=lastMatrix;whiteLocked=true;temperature=0;tint=0;
+        apply();rememberLens();return true;
+    }
+    boolean hasStabilization(){
+        int[] modes=info.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+        return modes!=null && Arrays.stream(modes).anyMatch(v->v==CONTROL_VIDEO_STABILIZATION_MODE_ON);
+    }
+    String[] flickerChoices(){
+        List<String> choices=new ArrayList<>();
+        int[] modes=info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES);
+        if(modes!=null)for(int mode:modes){
+            switch(mode){
+                case CONTROL_AE_ANTIBANDING_MODE_50HZ:choices.add("50 Hz");break;
+                case CONTROL_AE_ANTIBANDING_MODE_60HZ:choices.add("60 Hz");break;
+                case CONTROL_AE_ANTIBANDING_MODE_AUTO:choices.add("Auto");break;
+                case CONTROL_AE_ANTIBANDING_MODE_OFF:choices.add("Off");break;
+            }
+        }
+        return choices.toArray(new String[0]);
+    }
+    boolean hasTorch(){return Boolean.TRUE.equals(info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE));}
+    int maxTorch(){
+        if(Build.VERSION.SDK_INT<35 || !hasTorch())return 0;
+        Integer max=info.get(CameraCharacteristics.FLASH_TORCH_STRENGTH_MAX_LEVEL);
+        return max==null?0:max;
+    }
     Range<Double> dialRange(String key) {
         switch(key){
+            case "Torch":return maxTorch()>1?new Range<>(0.,(double)maxTorch()):null;
             case "EV":
                 Range<Integer> steps=info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
                 Rational step=info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
@@ -418,7 +582,7 @@ final class CameraFeed implements AutoCloseable {
                     return new Range<>(steps.getLower()*step.doubleValue(),steps.getUpper()*step.doubleValue());
                 break;
             case "Focus":
-                if(nearestFocus()>0 && info.getAvailableCaptureRequestKeys().contains(LENS_FOCUS_DISTANCE))
+                if(!constrained && nearestFocus()>0 && info.getAvailableCaptureRequestKeys().contains(LENS_FOCUS_DISTANCE))
                     return new Range<>(0.,1.);
                 break;
             case "Zoom":
@@ -446,7 +610,7 @@ final class CameraFeed implements AutoCloseable {
         return null;
     }
     boolean supportsManualColor() {
-        return Arrays.stream(info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES))
+        return !constrained && Arrays.stream(info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES))
                 .anyMatch(v -> v == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING);
     }
     void focusTo(double target,double seconds) {
@@ -465,7 +629,8 @@ final class CameraFeed implements AutoCloseable {
             }
         });
     }
-    boolean manualExposure() {
+    boolean manualExposure() {return !constrained && hasManualSensor();}
+    private boolean hasManualSensor() {
         return Arrays.stream(info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES))
                 .anyMatch(v -> v == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR);
     }
@@ -495,22 +660,42 @@ final class CameraFeed implements AutoCloseable {
                         Math.min(1,Math.max(0,j.optDouble("lensPosition",measuredFocus))):-1,j.optDouble("rampSeconds",0));
                 break;
             case "anti_flicker": flicker=j.optString("mode","auto"); break;
-            case "flashlight": torch = j.optBoolean("on",torch); break;
+            case "flashlight":
+                torch=hasTorch() && j.optBoolean("on",torch);
+                if(j.has("strength"))torchLevel=bound(j.optInt("strength",torchLevel),1,Math.max(1,maxTorch()));
+                break;
             case "stabilization": stabilization = !"off".equals(j.optString("mode")); break;
             case "exposure":
-                if ("auto".equals(j.optString("mode"))) { iso = 0; shutter = 0; }
-                else if (manualExposure()) { iso = j.optInt("iso",iso); shutter = (long)(1e9*j.optDouble("shutterSeconds",shutter/1e9)); }
+                if ("auto".equals(j.optString("mode"))) { isoFixed=false;shutterFixed=false;iso=0;shutter=0;updateExposureMode(); }
+                else if(manualExposure()){
+                    isoFixed=true;shutterFixed=true;iso=j.optInt("iso",measuredIso);
+                    shutter=Math.round(1e9*j.optDouble("shutterSeconds",measuredShutter/1e9));updateExposureMode();
+                }
                 break;
+            case "sensor_dial":
+                if(!manualExposure())return;
+                boolean fixed=j.optBoolean("fixed",true);
+                if(j.optString("parameter").equals("ISO")){
+                    isoFixed=fixed;if(fixed)iso=j.optInt("value",iso>0?iso:measuredIso);
+                }else{
+                    shutterFixed=fixed;if(fixed)shutter=j.optLong("value",shutter>0?shutter:measuredShutter);
+                }
+                if(!color.equals("sdr")){isoFixed=fixed;shutterFixed=fixed;}
+                exposureLocked=false;updateExposureMode();break;
+            case "natural_motion":
+                if(!manualExposure() || !color.equals("sdr"))return;
+                naturalMotion=j.optBoolean("on");updateExposureMode();break;
             case "lock":
                 String target = j.optString("target"); boolean locked = j.optBoolean("on",true);
                 if (target.equals("all") || target.equals("exposure")) {
                     exposureLocked = locked;
-                    if(!locked) { iso=0; shutter=0; }
+                    if(!locked) { isoFixed=false;shutterFixed=false;iso=0;shutter=0;updateExposureMode(); }
                 }
                 if(target.equals("all") || target.equals("focus")) focusTo(locked?measuredFocus:-1,0);
-                if (target.equals("all") || target.equals("whiteBalance")) { whiteLocked=locked; if(!locked){temperature=0;tint=0;} }
+                if (target.equals("all") || target.equals("whiteBalance")) { whiteLocked=locked; if(!locked){temperature=0;tint=0;sampledGains=null;sampledMatrix=null;} }
                 break;
             case "white_balance":
+                sampledGains=null;sampledMatrix=null;
                 whiteLocked = "locked".equals(j.optString("mode"));
                 temperature=whiteLocked && j.has("temperature")?Math.min(8000,Math.max(2500,j.optDouble("temperature",5000))):0;
                 tint=Math.max(-150,Math.min(150,j.optDouble("tint",0)));
@@ -533,10 +718,10 @@ final class CameraFeed implements AutoCloseable {
         for(Size size:sizes()) if(size.getWidth()*9==size.getHeight()*16 && supportsFormat(size,fps,codec))
             resolutions.put(size.getHeight()==2160?"4K":size.getHeight()+"p");
         Size current=new Size(width,height);
-        for(int f:new int[]{24,25,30,50,60,120}) if(supportsFormat(current,f,codec)) rates.put(f);
+        for(int f:captureRates.candidates()) if(supportsFormat(current,f,codec)) rates.put(f);
         for(String c:new String[]{"h264","hevc"}) if((!color.equals("hlg") || c.equals("hevc")) && supportsFormat(current,fps,c)) codecs.put(c);
         JSONArray colors=new JSONArray().put("sdr");
-        if(hlgAvailable()) colors.put("hlg");
+        if(supportsFormat(current,fps,"hevc","hlg")) colors.put("hlg");
         formats=Json.object("resolutions",resolutions,"frameRates",rates,"codecs",codecs,"colors",colors);
         formatKey=key;
         return formats;
@@ -559,7 +744,7 @@ final class CameraFeed implements AutoCloseable {
     }
     public void close() {
         generation++;
-        videoHeld=false;hasPreview=false;
+        videoHeld=false;hasPreview=false;constrained=false;
         clearMetering();
         if (session != null) { session.close(); session = null; }
         if (camera != null) { camera.close(); camera = null; }

@@ -61,6 +61,7 @@ final class ProHud extends FrameLayout {
         ui.action(stop,()->{a.armed=false;a.stopCapture();});
         toolRow.addView(stop,new LinearLayout.LayoutParams(0,-1,1));
         torch=tool(ui.t("Torch"),"ϟ",()->{if(a.feed!=null)a.command(Json.object("cmd","flashlight","on",!a.feed.torch));});
+        torch.setOnLongClickListener(v->{ui.openTorchDial();return true;});
         // Keep Stop centered when this lens has no background-blur control.
         toolRow.addView(new Space(a),new LinearLayout.LayoutParams(0,1,1));
         arrange(false);
@@ -208,10 +209,10 @@ final class ProHud extends FrameLayout {
         link.caption("usb".equalsIgnoreCase(a.hostTransport)?"USB":("lan".equalsIgnoreCase(a.hostTransport) || "wifi".equalsIgnoreCase(a.hostTransport))?"Wi-Fi":"TCP");
         link.set(mbps);frames.caption(fps+" fps");frames.set(drops+" "+ui.t("drop"));
         format.caption(f.resolution()+" · "+f.fps);format.set(f.codec.equals("hevc")?"HEVC":"H.264");
-        cells.get("Lens").set(String.format(Locale.ROOT,"%.1f×",f.zoom));
+        cells.get("Lens").set(CameraUi.zoomLabel(f.zoom*f.lensFactor(f.lens)));
         cells.get("Shutter").set("1/"+Math.round(1e9/Math.max(1,f.shutter>0?f.shutter:f.measuredShutter)));
         cells.get("ISO").set(Integer.toString(f.iso>0?f.iso:f.measuredIso));
-        cells.get("WB").set(f.temperature>0?Math.round(f.temperature)+" K":ui.t("Auto"));
+        cells.get("WB").set(f.sampledGains!=null?ui.t("Lock"):f.temperature>0?Math.round(f.temperature)+" K":ui.t("Auto"));
         cells.get("Tint").set(f.temperature>0?String.format(Locale.ROOT,"%+.0f",f.tint):ui.t("Auto"));
         cells.get("EV").set(String.format(Locale.ROOT,"%+.1f",f.ev));
         cells.get("Focus").set(String.format(Locale.ROOT,"%.2f",f.focus>=0?f.focus:f.measuredFocus));

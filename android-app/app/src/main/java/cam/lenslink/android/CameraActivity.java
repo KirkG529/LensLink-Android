@@ -52,6 +52,7 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        armed=getPreferences(MODE_PRIVATE).getBoolean("armOnOpen",false);
         audioMode=getPreferences(MODE_PRIVATE).getInt("audioMode",0);
         proInterface=getPreferences(MODE_PRIVATE).getBoolean("proInterface",false);
         image=new TextureView(this);
@@ -64,7 +65,10 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                 updatePreview();
                 if (live) launch();
             }
-            public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h) { updatePreview(); }
+            public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h) {
+                if(live && feed!=null)t.setDefaultBufferSize(feed.previewWidth,feed.previewHeight);
+                updatePreview();
+            }
             public boolean onSurfaceTextureDestroyed(SurfaceTexture t) {
                 stopCapture();
                 if (preview != null) preview.release();
@@ -108,7 +112,7 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                 sheet.options("Lens",lenses,feed.lens,()->formatPage(sheet),
                         value->command(Json.object("cmd","selectLens","label",value))));
         formatRow(sheet,capabilities,"Resolution","resolutions","resolution",feed.resolution());
-        formatRow(sheet,capabilities,"Frame rate","frameRates","fps",Integer.toString(feed.fps));
+        sheet.row("Frame rate",feed.fps+" fps   ›",false,()->frameRates(sheet,()->formatPage(sheet)));
         formatRow(sheet,capabilities,"Codec","codecs","codec",feed.codec);
         formatRow(sheet,capabilities,"Color","colors","color",feed.color);
     }
@@ -119,7 +123,8 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                 sheet.options(label,values,current,()->formatPage(sheet),
                         value->command(Json.object("cmd","set_format",field,value))));
     }
-    void cameraSettings() {
+    void cameraSettings(){new CameraOptions(this).show();}
+    void moreCameraSettings() {
         if(feed==null) return;
         List<String> items=new ArrayList<>(Arrays.asList("Frame guides","Tally light","Color","Zoom"));
         if(feed.dialRange("Focus")!=null)items.add("Focus");
@@ -132,11 +137,19 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
             items.add(feed.whiteLocked?"Auto white balance":"Lock white balance");
         if(Boolean.TRUE.equals(feed.info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)))items.add("Torch");
         items.addAll(Arrays.asList("Frame rate","Video codec","Encoder quality"));
+        if(live)items.add(0,"Format");
+        if(feed.hasStabilization())items.add("Stabilization");
+        if(feed.flickerChoices().length>1)items.add("Anti-flicker");
         items.add(0,proInterface?"Standard interface":"Pro interface");
         choose("Camera settings",items.toArray(new String[0]),option->{
             switch(option) {
                 case "Standard interface": case "Pro interface":
                     setProInterface(option.equals("Pro interface"));break;
+                case "Format": cameraFormat();break;
+                case "Stabilization":
+                    choose(option,new String[]{"On","Off"},v->command(Json.object("cmd","stabilization","mode",v.equals("On")?"standard":"off")));break;
+                case "Anti-flicker":
+                    choose(option,feed.flickerChoices(),v->command(Json.object("cmd","anti_flicker","mode",v.replace(" Hz","").toLowerCase(Locale.ROOT))));break;
                 case "Face-priority focus":
                     ChoiceSheet toggle=new ChoiceSheet(ui);
                     toggle.options(option,new String[]{"On","Off"},feed.faceFocus?"On":"Off",null,
@@ -159,7 +172,7 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                 case "Lock exposure": case "Unlock exposure": command(Json.object("cmd","lock","target","exposure","on",option.startsWith("Lock"))); break;
                 case "Lock white balance": case "Auto white balance": command(Json.object("cmd","lock","target","whiteBalance","on",option.startsWith("Lock"))); break;
                 case "Torch": command(Json.object("cmd","flashlight","on",!feed.torch)); break;
-                case "Frame rate": chooseFormat(option,"frameRates","fps",Integer.toString(feed.fps)); break;
+                case "Frame rate": { ChoiceSheet sheet=new ChoiceSheet(ui);frameRates(sheet,null);sheet.show();break; }
                 case "Video codec": chooseFormat(option,"codecs","codec",feed.codec); break;
                 case "Encoder quality": choose(option,new String[]{"balanced","maximum"},v->command(Json.object("cmd","set_quality","quality",v))); break;
             }
@@ -170,6 +183,27 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
         String[] values=new String[options==null?0:options.length()];
         for(int i=0;i<values.length;i++)values[i]=options.optString(i);
         return values;
+    }
+    void frameRates(ChoiceSheet sheet,Runnable up) {
+        Size current=new Size(feed.width,feed.height);
+        Map<String,JSONObject> choices=new LinkedHashMap<>();
+        String selected=null;
+        for(int rate:feed.captureRates.candidates()) {
+            Size chosen=current;
+            if(!feed.supportsFormat(current,rate,feed.codec)) {
+                chosen=null;
+                for(Size size:feed.sizes()) {
+                    if(size.getWidth()*9!=size.getHeight()*16 || !feed.supportsFormat(size,rate,feed.codec))continue;
+                    if(chosen==null || Math.abs(size.getHeight()-feed.height)<Math.abs(chosen.getHeight()-feed.height))chosen=size;
+                }
+                if(chosen==null)continue;
+            }
+            String resolution=chosen.getHeight()==2160?"4K":chosen.getHeight()+"p";
+            String label=rate+" fps"+(chosen.equals(current)?"":" · "+resolution);
+            if(rate==feed.fps)selected=label;
+            choices.put(label,Json.object("cmd","set_format","fps",rate,"resolution",resolution));
+        }
+        sheet.options("Frame rate",choices.keySet().toArray(new String[0]),selected,up,key->command(choices.get(key)));
     }
     void chooseFormat(String label,String capability,String field,String current){
         String[] values=formatValues(feed.state(),capability);
@@ -202,6 +236,7 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
         if(visible && permitted()) listen(); else status.setText("Camera permission required");
     }
     @Override protected void onStart() { super.onStart(); visible=true;
+        ui.updates.check(false);
         getSystemService(DisplayManager.class).registerDisplayListener(displayChanges,main);
         ScreenService.stopListeners.add(screenStopped);
         sharing=ScreenService.active;
@@ -221,7 +256,32 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                 if(ip instanceof Inet4Address && !ip.isLoopbackAddress()) result.add(ip.getHostAddress());
         return String.join(" / ",result);
     }
+    private final Runnable idleTimeout=()->{
+        if(!live || !visible || ui==null || idleMode().equals("standard") || !hasWindowFocus())return;
+        ui.liveOverlay.setVisibility(View.INVISIBLE);
+        boolean dim=idleMode().equals("dim");
+        ui.idleCover.setBackgroundColor(dim?android.graphics.Color.BLACK:android.graphics.Color.TRANSPARENT);
+        ui.idleCover.setVisibility(View.VISIBLE);
+        if(dim){WindowManager.LayoutParams lp=getWindow().getAttributes();lp.screenBrightness=.02f;getWindow().setAttributes(lp);}
+    };
+    String idleMode(){return getPreferences(MODE_PRIVATE).getString("idleView","standard");}
+    void wakeControls(){
+        main.removeCallbacks(idleTimeout);
+        if(ui!=null && ui.idleCover.getVisibility()==View.VISIBLE){
+            ui.idleCover.setVisibility(View.GONE);ui.liveOverlay.setVisibility(live?View.VISIBLE:View.GONE);
+            WindowManager.LayoutParams lp=getWindow().getAttributes();lp.screenBrightness=-1f;getWindow().setAttributes(lp);
+        }
+        if(live && !idleMode().equals("standard"))main.postDelayed(idleTimeout,10000);
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(ui!=null && ui.idleCover.getVisibility()!=View.VISIBLE && event.getActionMasked()==MotionEvent.ACTION_DOWN)wakeControls();
+        return super.dispatchTouchEvent(event);
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);if(focused && ui!=null)wakeControls();
+    }
     @Override protected void onStop() {
+        wakeControls();main.removeCallbacks(idleTimeout);
         visible=false;
         getSystemService(DisplayManager.class).unregisterDisplayListener(displayChanges);
         ScreenService.stopListeners.remove(screenStopped);
@@ -280,12 +340,14 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
             }
         }
         image.setTransform(matrix);
-        guides.picture.set(bounds);
+        guides.picture.set(bounds);ui.positionLiveControls();
         guides.invalidate();
     }
+    final ExposureMeter meter=new ExposureMeter();
     final Runnable adaptBitrate=new Runnable(){
         @Override public void run(){
             if(!live || feed==null || feed.encoder==null)return;
+            meter.tick(CameraActivity.this);
             if(peer!=null && !paused){
                 long[] pressure=peer.takePressure();
                 int thermal=getSystemService(PowerManager.class).getCurrentThermalStatus();
@@ -306,7 +368,10 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
         try {
             if(image.isAvailable()){
                 feed.choosePreviewSize(image.getWidth(),image.getHeight());
-                image.getSurfaceTexture().setDefaultBufferSize(feed.previewWidth,feed.previewHeight);
+                SurfaceTexture texture=image.getSurfaceTexture();
+                texture.setDefaultBufferSize(feed.previewWidth,feed.previewHeight);
+                Surface oldPreview=preview;preview=new Surface(texture);
+                if(oldPreview!=null)oldPreview.release();
             }
             updatePreview();
             if(live && paused)hold.changeFormat();
@@ -316,14 +381,15 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                 live=true;paused=false;
             }
             if(audio==null)changeAudio();
-            announce(true); display();
+            announce(true); display();wakeControls();
             main.removeCallbacks(adaptBitrate);main.postDelayed(adaptBitrate,1000);
         } catch(Exception e) { stopCapture(); status.setText(e.toString()); }
     }
     void stopCapture() {
+        if(ui!=null)ui.pickingWhite=false;
         hold.reset();
         main.removeCallbacks(adaptBitrate);
-        live=false; paused=false;
+        live=false; paused=false;wakeControls();
         if(audio!=null) { audio.close(); audio=null; }
         if(feed!=null) feed.close();
         announce(false); display();
@@ -392,9 +458,19 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                     if(j.optString("cmd").equals("flip")) {
                         for(String name:feed.lenses.keySet()) if(name.startsWith(feed.isFront()?"Rear ":"Front ")) { next=name; break; }
                     }
-                    if(feed.lenses.containsKey(next)) {
+                    if(feed.lenses.containsKey(next) && !next.equals(feed.lens)) {
                         String previous=feed.lens; feed.select(next);
-                        if(!feed.sizes().contains(new Size(feed.width,feed.height))) feed.select(previous);
+                        Size size=new Size(feed.width,feed.height);
+                        if(!feed.supportsFormat(size,feed.fps,feed.codec)){
+                            if(feed.fps>30 && feed.supportsFormat(size,30,feed.codec)){
+                                feed.fps=30;
+                                Toast.makeText(this,ui.optionLabel(next)+" · 30 fps",Toast.LENGTH_SHORT).show();
+                            }else{
+                                feed.select(previous);
+                                Toast.makeText(this,R.string.lens_format_unavailable,Toast.LENGTH_SHORT).show();
+                                break;
+                            }
+                        }
                         feed.rememberLens();
                         if(live) launch();
                     }
@@ -413,9 +489,10 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                     String codec=color.equals("hlg")?"hevc":j.optString("codec",feed.codec);
                     if(requested==null || !(codec.equals("hevc") || codec.equals("h264"))
                             || !(color.equals("sdr") || color.equals("hlg") && feed.hlgAvailable())
-                            || !feed.supportsFormat(requested,fps,codec)) break;
+                            || !feed.supportsFormat(requested,fps,codec,color)) break;
                     feed.width=requested.getWidth(); feed.height=requested.getHeight();
                     feed.color=color; feed.codec=codec; feed.fps=fps;
+                    if(feed.manualExposure())feed.updateExposureMode();
                     if(live) launch(); break;
                 case "set_quality":
                     feed.quality=j.optString("quality").equals("maximum")?"maximum":"balanced";

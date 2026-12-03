@@ -9,8 +9,9 @@ import java.io.*;
 
 /** Exercise the actual view tree at phone sizes without changing the tablet display settings. */
 public final class PhoneLayoutCheck extends Instrumentation {
+    private String networkCheck;
     private boolean gestures,interruption,professional;
-    @Override public void onCreate(Bundle args) { super.onCreate(args); professional=args!=null && "true".equals(args.getString("professional")); interruption=args!=null && "true".equals(args.getString("interruption")); gestures=args!=null && "true".equals(args.getString("gestures")); start(); }
+    @Override public void onCreate(Bundle args) { super.onCreate(args); networkCheck=args==null?null:args.getString("updatesFrom"); professional=args!=null && "true".equals(args.getString("professional")); interruption=args!=null && "true".equals(args.getString("interruption")); gestures=args!=null && "true".equals(args.getString("gestures")); start(); }
     @Override public void onStart() {
         Bundle report = new Bundle();
         CameraActivity activity = null;
@@ -18,6 +19,12 @@ public final class PhoneLayoutCheck extends Instrumentation {
             Intent intent = new Intent(getTargetContext(), CameraActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity = (CameraActivity) startActivitySync(intent);
             CameraActivity app = activity;
+            UpdateCheck.run();
+            if(networkCheck!=null){
+                String version=ReleaseUpdates.fetch(networkCheck);
+                if(!ReleaseUpdates.newer(version,networkCheck))throw new AssertionError("No newer Android APK found");
+                report.putString("update",version);finish(Activity.RESULT_OK,report);return;
+            }
             if(professional){
                 report.putString("checks",new ProInterfaceCheck(app,this).run());
                 finish(Activity.RESULT_OK,report);

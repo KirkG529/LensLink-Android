@@ -35,7 +35,7 @@ final class PreviewGestures implements View.OnTouchListener {
             @Override public boolean onSingleTapUp(MotionEvent e){return meter(e,false);}
             @Override public void onLongPress(MotionEvent e){meter(e,true);}
             @Override public boolean onScroll(MotionEvent first,MotionEvent now,float dx,float dy){
-                if(first==null || multiple || feed.manualActive() || feed.exposureLocked)return false;
+                if(first==null || multiple || feed.exposureFixed())return false;
                 if(dragAxis==0)dragAxis=Math.abs(now.getY()-downY)>Math.abs(now.getX()-first.getX())?1:-1;
                 if(dragAxis<0)return false;
                 dragging=true;
@@ -53,6 +53,10 @@ final class PreviewGestures implements View.OnTouchListener {
         if(multiple || dragging || feed==null || activity.feed!=feed || !activity.live)return false;
         float x=event.getX(), y=event.getY();
         if(!activity.guides.picture.contains(x,y))return false;
+        if(activity.ui.pickingWhite && !pinned && activity.ui.trayOpen &&
+                (activity.ui.selected.equals("WB") || activity.ui.selected.equals("Tint"))){
+            sampleWhite(x,y);return true;
+        }
         SurfaceTexture surface=activity.image.getSurfaceTexture();
         if(surface==null || feed.session==null)return false;
         Matrix inverse=new Matrix();
@@ -68,6 +72,31 @@ final class PreviewGestures implements View.OnTouchListener {
             activity.state();
             return true;
         } catch(android.hardware.camera2.CameraAccessException e){activity.failure(e.toString());return false;}
+    }
+
+    private void sampleWhite(float x,float y){
+        android.graphics.Bitmap frame=activity.image.getBitmap(192,192);
+        boolean success=false;
+        if(frame!=null){
+            try{
+                int cx=Math.round(x*192/activity.image.getWidth()),cy=Math.round(y*192/activity.image.getHeight());
+                double[] rgb={0,0,0};int used=0;
+                for(int j=Math.max(0,cy-2);j<Math.min(192,cy+3);j++)for(int i=Math.max(0,cx-2);i<Math.min(192,cx+3);i++){
+                    int color=frame.getPixel(i,j);
+                    int r=android.graphics.Color.red(color),g=android.graphics.Color.green(color),b=android.graphics.Color.blue(color);
+                    if(Math.min(r,Math.min(g,b))<12 || Math.max(r,Math.max(g,b))>248)continue;
+                    rgb[0]+=linear(r);rgb[1]+=linear(g);rgb[2]+=linear(b);used++;
+                }
+                if(used>=6){for(int i=0;i<3;i++)rgb[i]/=used;success=feed.balanceSample(rgb);}
+            }catch(android.hardware.camera2.CameraAccessException error){activity.failure(error.toString());}
+            finally{frame.recycle();}
+        }
+        activity.ui.pickingWhite=!success;
+        android.widget.Toast.makeText(activity,success?R.string.sample_done:R.string.sample_retry,android.widget.Toast.LENGTH_SHORT).show();
+        activity.ui.syncDial();activity.state();
+    }
+    private static double linear(int channel){
+        double v=channel/255.;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);
     }
 
     // The producer matrix includes the actual sensor rotation, front mirror and

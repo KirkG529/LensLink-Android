@@ -11,24 +11,30 @@ import java.util.function.Consumer;
 final class ChoiceSheet {
     final CameraUi ui;
     final Dialog dialog;
+    final boolean grouped;
     final LinearLayout rows;
     final TextView heading, back;
 
     ChoiceSheet(CameraUi ui) {
-        this.ui=ui;
+        this(ui,false);
+    }
+    ChoiceSheet(CameraUi ui,boolean grouped) {
+        this.ui=ui;this.grouped=grouped;
         dialog=new Dialog(ui.a);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         FrameLayout surface=new FrameLayout(ui.a) {
             @Override protected void onMeasure(int widthSpec,int heightSpec) {
                 int maxWidth=Math.min(MeasureSpec.getSize(widthSpec),ui.dp(550));
-                int maxHeight=Math.round(MeasureSpec.getSize(heightSpec)*.88f);
+                int maxHeight=Math.round(MeasureSpec.getSize(heightSpec)*(grouped?.94f:.88f));
                 super.onMeasure(MeasureSpec.makeMeasureSpec(maxWidth,MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(maxHeight,MeasureSpec.AT_MOST));
+                        MeasureSpec.makeMeasureSpec(maxHeight,grouped?MeasureSpec.EXACTLY:MeasureSpec.AT_MOST));
             }
         };
         LinearLayout page=ui.column();
-        page.setBackground(ui.shape(ui.background,22));
-        page.setPadding(ui.dp(14),ui.dp(8),ui.dp(14),ui.dp(12));
+        android.graphics.drawable.GradientDrawable panel=ui.shape(ui.background,grouped?34:22);
+        if(grouped){int r=ui.dp(34);panel.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});}
+        page.setBackground(panel);
+        page.setPadding(ui.dp(grouped?20:14),ui.dp(grouped?14:8),ui.dp(grouped?20:14),ui.dp(12));
         surface.addView(page);
         LinearLayout header=new LinearLayout(ui.a);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -45,12 +51,16 @@ final class ChoiceSheet {
         done.setGravity(Gravity.CENTER);
         done.setMinWidth(ui.dp(48));
         done.setMinHeight(ui.dp(48));
+        if(grouped){
+            done.setBackground(ui.shape(ui.card,25));done.setMinWidth(ui.dp(64));done.setMinHeight(ui.dp(44));
+            done.setTextSize(17);heading.setTextSize(17);back.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(64),ui.dp(48)));
+        }
         header.addView(done);
         ui.action(done,dialog::dismiss);
         ScrollView scroll=new ScrollView(ui.a);
         page.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
         rows=ui.column();
-        rows.setBackground(ui.shape(ui.card,14));
+        if(!grouped)rows.setBackground(ui.shape(ui.card,14));
         scroll.addView(rows);
         dialog.setContentView(surface);
         Window window=dialog.getWindow();
@@ -94,5 +104,8 @@ final class ChoiceSheet {
         });
     }
 
-    void show(){ dialog.show(); }
+    void show(){
+        dialog.show();
+        if(grouped)dialog.getWindow().setLayout(Math.min(ui.root.getWidth(),ui.dp(550)),WindowManager.LayoutParams.WRAP_CONTENT);
+    }
 }
