@@ -118,7 +118,17 @@ final class CameraUi {
         divider(sound); reference=toggle(sound,"Auto lip-sync reference",1);
         LinearLayout settings=group(16); action(row(settings,a.getString(R.string.options_title)+"  ›",ink),()->new CameraOptions(a).show());
         divider(settings);
-        updates=new ReleaseUpdates(a,row(settings,"",BLUE));
+        LinearLayout updateRow=new LinearLayout(a);
+        updateRow.setGravity(Gravity.CENTER_VERTICAL);
+        updateRow.setPadding(dp(16),dp(7),dp(16),dp(7));updateRow.setMinimumHeight(dp(44));
+        settings.addView(updateRow);
+        TextView updateAction=text("",16,BLUE,false);
+        updateRow.addView(updateAction,new LinearLayout.LayoutParams(0,-2,1));
+        TextView installedVersion=text("",14,secondary,false);
+        installedVersion.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        installedVersion.setPadding(dp(8),0,0,0);
+        updateRow.addView(installedVersion,new LinearLayout.LayoutParams(-2,-2));
+        updates=new ReleaseUpdates(a,updateRow,updateAction,installedVersion);
         notice=row(form,"",RED); notice.setMinHeight(0); notice.setPadding(0,0,0,0);
         liveOverlay=new FrameLayout(a); root.addView(liveOverlay);
         liveOverlay.setOnTouchListener(new PreviewGestures(a));

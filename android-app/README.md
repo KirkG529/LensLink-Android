@@ -23,9 +23,9 @@
 
 ## 检查 Android 更新
 
-从 alpha.3 起，应用从 [R2 更新清单](https://data.cldproxy.uno/lenslink/android/latest.json) 检查版本，点“下载 APK”会在浏览器中从同一域名下载，完成后打开文件确认安装。成功后间隔 24 小时再自动检查，网络失败后间隔 1 小时再试。首页也可以手动检查。alpha.2 可通过原有 GitHub 更新提示升级一次，alpha.1 可从 Releases 手动升级。
+从 alpha.3 起，应用从 [R2 更新清单](https://data.cldproxy.uno/lenslink/android/latest.json) 检查版本，当前版本号显示在“检查更新”右侧。点新版提示可在应用内下载 APK 并查看进度。应用校验大小、SHA-256、包名、签名和构建号后，交由系统确认安装。首次使用时，Android 可能要求允许 LensLink 安装应用。成功后间隔 24 小时再自动检查，网络失败后间隔 1 小时再试。首页也可以手动检查。alpha.2 可通过原有 GitHub 更新提示升级一次，alpha.1 可从 Releases 手动升级。
 
-发布带有版本号 APK 的 `android-v` GitHub Release 时，仓库的 **Mirror Android release to R2** 工作流会把全部附件同步到 `lenslink/android/releases/<tag>/`。它会比对 GitHub 和公开下载文件的 SHA-256，全部通过后才切换更新清单。重跑同一版本可补齐文件，补发旧版也会保留更高版本的更新提示。手动补同步可在该工作流输入已发布的标签。发布凭据位于 GitHub 的 `android-r2-release` 环境 Secrets（`R2_ACCESS_KEY_ID` 与 `R2_SECRET_ACCESS_KEY`），安卓客户端通过公开域名访问。
+发布带有版本号 APK 的 `android-v` GitHub Release 时，仓库的 **Mirror Android release to R2** 工作流会把全部附件同步到 `lenslink/android/releases/<tag>/`。它会比对 GitHub 和公开下载文件的 SHA-256，全部通过后才切换更新清单。公开清单切换成功后会清理 R2 旧版附件，GitHub 保留发布历史。修订同名版本时提高 APK 的 versionCode，在发布说明中添加独立一行 `<!-- r2-build: 4 -->`（数字为新的构建号），然后重新触发同步。手动补同步可在该工作流输入已发布的标签。发布凭据位于 GitHub 的 `android-r2-release` 环境 Secrets（`R2_ACCESS_KEY_ID` 与 `R2_SECRET_ACCESS_KEY`），安卓客户端通过公开域名访问。
 
 ## 从源码构建
 

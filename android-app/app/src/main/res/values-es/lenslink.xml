@@ -107,7 +107,7 @@
     <string name="video_stabilization">Estabilización de vídeo</string>
     <string name="anti_flicker">Antiparpadeo</string>
     <string name="update_view">Descargar APK</string>
-    <string name="update_prompt">Descarga el APK desde el servidor de actualizaciones y abre el archivo para instalarlo.</string>
+    <string name="update_prompt">LensLink descarga y verifica la actualización. Android pedirá que confirmes la instalación.</string>
     <string name="lens_format_unavailable">Este objetivo no admite el formato de vídeo actual.</string>
     <string name="options_title">Opciones</string>
     <string name="waiting_obs">Esperando a OBS…</string>
@@ -129,4 +129,9 @@
     <string name="opt_clean">Imagen limpia</string>
     <string name="opt_dim">Atenuar pantalla</string>
     <string name="opt_pro">Interfaz Pro</string>
+    <string name="installed_version">Versión actual %1$s</string>
+    <string name="update_progress">Descargando %1$d%%</string>
+    <string name="update_download_failed">Error de descarga o verificación. Toca la actualización para reintentar.</string>
+    <string name="update_install_failed">No se pudo abrir el instalador.</string>
+    <string name="update_permission_needed">Permite que LensLink instale la actualización e inténtalo de nuevo.</string>
 </resources>

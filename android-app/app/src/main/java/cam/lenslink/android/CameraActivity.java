@@ -81,6 +81,7 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==ReleaseUpdates.INSTALL_PERMISSION){ui.updates.permissionReturned();return;}
         if(request!=22 || result!=RESULT_OK || data==null) return;
         sharing=true;
         closeCameraSource();
@@ -358,7 +359,7 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
             main.postDelayed(this,1000);
         }
     };
-    @Override protected void onDestroy(){hold.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){ui.updates.close();hold.destroy();super.onDestroy();}
     void launch() {
         if(feed==null || !visible) return;
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){

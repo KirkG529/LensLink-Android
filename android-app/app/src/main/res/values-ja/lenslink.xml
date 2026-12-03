@@ -107,7 +107,7 @@
     <string name="video_stabilization">手ぶれ補正</string>
     <string name="anti_flicker">フリッカー低減</string>
     <string name="update_view">APK をダウンロード</string>
-    <string name="update_prompt">更新サーバーから APK をダウンロードし、ファイルを開いてインストールしてください。</string>
+    <string name="update_prompt">アプリ内で更新をダウンロードして検証します。インストールは Android で確認してください。</string>
     <string name="lens_format_unavailable">このレンズでは現在の映像形式を使用できません。</string>
     <string name="options_title">オプション</string>
     <string name="waiting_obs">OBS を待機中…</string>
@@ -129,4 +129,9 @@
     <string name="opt_clean">クリーン表示</string>
     <string name="opt_dim">画面を暗くする</string>
     <string name="opt_pro">プロ用インターフェイス</string>
+    <string name="installed_version">現在のバージョン %1$s</string>
+    <string name="update_progress">ダウンロード中 %1$d%%</string>
+    <string name="update_download_failed">ダウンロードまたは検証に失敗しました。タップして再試行してください。</string>
+    <string name="update_install_failed">インストーラを開けませんでした。</string>
+    <string name="update_permission_needed">LensLink からのインストールを許可して再試行してください。</string>
 </resources>

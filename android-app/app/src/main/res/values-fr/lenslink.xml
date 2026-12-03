@@ -107,7 +107,7 @@
     <string name="video_stabilization">Stabilisation vidéo</string>
     <string name="anti_flicker">Anti-scintillement</string>
     <string name="update_view">Télécharger l’APK</string>
-    <string name="update_prompt">Téléchargez l’APK depuis le serveur de mises à jour, puis ouvrez le fichier pour l’installer.</string>
+    <string name="update_prompt">LensLink télécharge et vérifie la mise à jour. Android vous demandera de confirmer l’installation.</string>
     <string name="lens_format_unavailable">Ce format vidéo est indisponible sur cet objectif.</string>
     <string name="options_title">Options</string>
     <string name="waiting_obs">En attente d’OBS…</string>
@@ -129,4 +129,9 @@
     <string name="opt_clean">Image seule</string>
     <string name="opt_dim">Assombrir l’écran</string>
     <string name="opt_pro">Interface Pro</string>
+    <string name="installed_version">Version actuelle %1$s</string>
+    <string name="update_progress">Téléchargement %1$d%%</string>
+    <string name="update_download_failed">Échec du téléchargement ou de la vérification. Touchez la mise à jour pour réessayer.</string>
+    <string name="update_install_failed">Impossible d’ouvrir le programme d’installation.</string>
+    <string name="update_permission_needed">Autorisez LensLink à installer la mise à jour, puis réessayez.</string>
 </resources>
