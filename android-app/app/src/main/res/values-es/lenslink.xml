@@ -106,8 +106,8 @@
     <string name="natural_motion">Movimiento natural (180°)</string>
     <string name="video_stabilization">Estabilización de vídeo</string>
     <string name="anti_flicker">Antiparpadeo</string>
-    <string name="update_view">Ver versión</string>
-    <string name="update_prompt">Abre GitHub para leer los cambios y descargar el APK.</string>
+    <string name="update_view">Descargar APK</string>
+    <string name="update_prompt">Descarga el APK desde el servidor de actualizaciones y abre el archivo para instalarlo.</string>
     <string name="lens_format_unavailable">Este objetivo no admite el formato de vídeo actual.</string>
     <string name="options_title">Opciones</string>
     <string name="waiting_obs">Esperando a OBS…</string>

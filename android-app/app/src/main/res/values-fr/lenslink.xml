@@ -106,8 +106,8 @@
     <string name="natural_motion">Mouvement naturel (180°)</string>
     <string name="video_stabilization">Stabilisation vidéo</string>
     <string name="anti_flicker">Anti-scintillement</string>
-    <string name="update_view">Voir la version</string>
-    <string name="update_prompt">Ouvrez GitHub pour lire les notes et télécharger le fichier APK.</string>
+    <string name="update_view">Télécharger l’APK</string>
+    <string name="update_prompt">Téléchargez l’APK depuis le serveur de mises à jour, puis ouvrez le fichier pour l’installer.</string>
     <string name="lens_format_unavailable">Ce format vidéo est indisponible sur cet objectif.</string>
     <string name="options_title">Options</string>
     <string name="waiting_obs">En attente d’OBS…</string>

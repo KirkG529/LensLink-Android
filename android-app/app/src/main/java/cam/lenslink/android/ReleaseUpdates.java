@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.widget.TextView;
 import android.widget.Toast;
-import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -17,9 +16,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Check the Android release channel on launch. Only a user tap opens GitHub. */
+/** Check the Android release channel on launch. A user tap opens the versioned APK on the R2 download domain. */
 final class ReleaseUpdates {
-    static final String REPO = "https://github.com/KirkG529/LensLink-Android";
+    static final String BASE = "https://data.cldproxy.uno/lenslink/android";
     private static final Pattern VERSION = Pattern.compile(
             "(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:-(alpha|beta|rc)\\.(\\d{1,6}))?");
     private static final long HOUR = 3600000L;
@@ -33,7 +32,7 @@ final class ReleaseUpdates {
     ReleaseUpdates(CameraActivity activity, TextView row) {
         this.activity=activity;
         this.row=row;
-        prefs=activity.getSharedPreferences("releaseUpdates",0);
+        prefs=activity.getSharedPreferences("r2ReleaseUpdates",0);
         try {
             installed=activity.getPackageManager().getPackageInfo(activity.getPackageName(),0).versionName;
         } catch (android.content.pm.PackageManager.NameNotFoundException e) { throw new IllegalStateException(e); }
@@ -58,46 +57,40 @@ final class ReleaseUpdates {
         return false;
     }
 
-    static String available(JSONArray releases,String installed) {
-        String highest=installed;
-        for(int i=0;i<releases.length();i++){
-            JSONObject r=releases.optJSONObject(i);
-            if(r==null || r.optBoolean("draft"))continue;
-            String tag=r.optString("tag_name");
-            if(!tag.startsWith("android-v"))continue;
-            String version=tag.substring(9);
-            if(!newer(version,highest))continue;
-            JSONArray assets=r.optJSONArray("assets");
-            if(assets==null)continue;
-            String name="LensLink-Android-"+version+".apk";
-            for(int k=0;k<assets.length();k++){
-                JSONObject asset=assets.optJSONObject(k);
-                if(asset!=null && name.equals(asset.optString("name")) && "uploaded".equals(asset.optString("state"))
-                        && (REPO+"/releases/download/"+tag+"/"+name).equals(asset.optString("browser_download_url"))){
-                    highest=version;
-                    break;
-                }
-            }
-        }
-        return highest.equals(installed)?"":highest;
+    static String apkUrl(String version) {
+        if(parts(version)==null)throw new IllegalArgumentException("Invalid Android version");
+        return BASE+"/releases/android-v"+version+"/LensLink-Android-"+version+".apk";
+    }
+
+    static String available(JSONObject manifest,String installed) throws IOException {
+        String version=manifest.optString("version");
+        JSONObject apk=manifest.optJSONObject("apk");
+        if(manifest.optInt("schema")!=1 || parts(version)==null || apk==null
+                || !apkUrl(version).equals(apk.optString("url"))
+                || !("LensLink-Android-"+version+".apk").equals(apk.optString("name"))
+                || apk.optLong("size")<=0 || !apk.optString("sha256").matches("[0-9a-f]{64}"))
+            throw new IOException("Invalid Android update manifest");
+        return newer(version,installed)?version:"";
     }
 
     static String fetch(String installed) throws Exception {
-        HttpsURLConnection conn=(HttpsURLConnection)new URL(
-                "https://api.github.com/repos/KirkG529/LensLink-Android/releases?per_page=30").openConnection();
+        HttpsURLConnection conn=(HttpsURLConnection)new URL(BASE+"/latest.json").openConnection();
         try {
+            conn.setUseCaches(false);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Cache-Control","no-cache");
             conn.setConnectTimeout(7000);
             conn.setReadTimeout(7000);
             conn.setRequestProperty("User-Agent","LensLink-Android/"+installed);
-            conn.setRequestProperty("Accept","application/vnd.github+json");
-            if(conn.getResponseCode()!=200)throw new IOException("Release API unavailable");
+            conn.setRequestProperty("Accept","application/json");
+            if(conn.getResponseCode()!=200)throw new IOException("Update feed unavailable");
             try(InputStream stream=conn.getInputStream(); ByteArrayOutputStream body=new ByteArrayOutputStream()){
                 byte[] chunk=new byte[8192];
                 for(int n;(n=stream.read(chunk))!=-1;){
                     if(body.size()+n>1024*1024)throw new IOException("Response too large");
                     body.write(chunk,0,n);
                 }
-                return available(new JSONArray(body.toString(StandardCharsets.UTF_8.name())),installed);
+                return available(new JSONObject(body.toString(StandardCharsets.UTF_8.name())),installed);
             }
         } finally { conn.disconnect(); }
     }
@@ -137,7 +130,7 @@ final class ReleaseUpdates {
     }
 
     private void open() {
-        String page=REPO+"/releases/tag/android-v"+available;
+        String page=apkUrl(available);
         try{activity.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(page)));}
         catch(ActivityNotFoundException missing){Toast.makeText(activity,page,Toast.LENGTH_LONG).show();}
     }

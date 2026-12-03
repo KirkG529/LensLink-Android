@@ -106,8 +106,8 @@
     <string name="natural_motion">Movimento natural (180°)</string>
     <string name="video_stabilization">Estabilização de vídeo</string>
     <string name="anti_flicker">Anti-intermitência</string>
-    <string name="update_view">Ver versão</string>
-    <string name="update_prompt">Abra o GitHub para ler as notas e baixar o APK.</string>
+    <string name="update_view">Baixar APK</string>
+    <string name="update_prompt">Baixe o APK do servidor de atualizações e abra o arquivo para instalar.</string>
     <string name="lens_format_unavailable">Esta lente não é compatível com o formato de vídeo atual.</string>
     <string name="options_title">Opções</string>
     <string name="waiting_obs">Aguardando o OBS…</string>

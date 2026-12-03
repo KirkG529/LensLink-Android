@@ -106,8 +106,8 @@
     <string name="natural_motion">自然运动模糊（180°）</string>
     <string name="video_stabilization">视频防抖</string>
     <string name="anti_flicker">抗频闪</string>
-    <string name="update_view">查看新版</string>
-    <string name="update_prompt">在 GitHub 查看更新说明并下载新版 APK。</string>
+    <string name="update_view">下载 APK</string>
+    <string name="update_prompt">从更新服务器下载 APK，下载完成后打开文件，按系统提示安装。</string>
     <string name="lens_format_unavailable">此镜头不支持当前视频格式。</string>
     <string name="options_title">选项</string>
     <string name="waiting_obs">正在等待 OBS…</string>

@@ -1,25 +1,23 @@
 package cam.lenslink.android;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.IOException;
 
 final class UpdateCheck {
-    private static JSONObject release(String version,boolean draft,String asset) throws Exception {
-        String tag="android-v"+version;
-        return new JSONObject().put("tag_name",tag).put("draft",draft).put("assets",new JSONArray().put(
-                new JSONObject().put("name",asset).put("state","uploaded").put("browser_download_url",
-                ReleaseUpdates.REPO+"/releases/download/"+tag+"/"+asset)));
-    }
     static void run() throws Exception {
-        JSONArray list=new JSONArray();
-        list.put(release("0.1.0-alpha.9",false,"LensLink-Android-0.1.0-alpha.9.apk"));
-        list.put(release("0.1.0-alpha.10",false,"LensLink-Android-0.1.0-alpha.10.apk"));
-        list.put(release("9.0.0",true,"LensLink-Android-9.0.0.apk"));
-        list.put(release("9.0.1",false,"Windows.exe"));
-        if(!"0.1.0-alpha.10".equals(ReleaseUpdates.available(list,"0.1.0-alpha.2"))
-                || !ReleaseUpdates.available(list,"0.1.0").isEmpty()
-                || ReleaseUpdates.newer("1.0.0-alpha.1","1.0.0")
-                || !ReleaseUpdates.newer("1.0.0","1.0.0-rc.3")
-                || ReleaseUpdates.newer("hello","0.1.0"))throw new AssertionError("Android release selection");
+        String version="0.1.0-alpha.10";
+        JSONObject apk=new JSONObject().put("name","LensLink-Android-"+version+".apk")
+                .put("url",ReleaseUpdates.apkUrl(version)).put("size",1234)
+                .put("sha256","0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        JSONObject manifest=new JSONObject().put("schema",1).put("version",version).put("apk",apk);
+        if(!version.equals(ReleaseUpdates.available(manifest,"0.1.0-alpha.9"))
+                || !ReleaseUpdates.available(manifest,version).isEmpty()
+                || !ReleaseUpdates.available(manifest,"0.1.0").isEmpty()
+                || !ReleaseUpdates.newer("1.0.0","1.0.0-rc.3"))
+            throw new AssertionError("Android release ordering");
+        apk.put("url","https://example.org/another.apk");
+        try{ReleaseUpdates.available(manifest,"0.1.0-alpha.1");}
+        catch(IOException expected){return;}
+        throw new AssertionError("Unexpected APK URL accepted");
     }
 }

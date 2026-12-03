@@ -106,8 +106,8 @@
     <string name="natural_motion">Natürliche Bewegung (180°)</string>
     <string name="video_stabilization">Videostabilisierung</string>
     <string name="anti_flicker">Flimmerreduzierung</string>
-    <string name="update_view">Version ansehen</string>
-    <string name="update_prompt">Die Versionshinweise und die APK auf GitHub öffnen.</string>
+    <string name="update_view">APK herunterladen</string>
+    <string name="update_prompt">Lade die APK vom Updateserver herunter und öffne sie zur Installation.</string>
     <string name="lens_format_unavailable">Das aktuelle Videoformat wird von diesem Objektiv nicht unterstützt.</string>
     <string name="options_title">Optionen</string>
     <string name="waiting_obs">Warten auf OBS…</string>

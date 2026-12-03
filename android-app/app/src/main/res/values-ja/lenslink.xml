@@ -106,8 +106,8 @@
     <string name="natural_motion">自然な動き（180°）</string>
     <string name="video_stabilization">手ぶれ補正</string>
     <string name="anti_flicker">フリッカー低減</string>
-    <string name="update_view">リリースを表示</string>
-    <string name="update_prompt">GitHub で変更点を確認し、APK をダウンロードできます。</string>
+    <string name="update_view">APK をダウンロード</string>
+    <string name="update_prompt">更新サーバーから APK をダウンロードし、ファイルを開いてインストールしてください。</string>
     <string name="lens_format_unavailable">このレンズでは現在の映像形式を使用できません。</string>
     <string name="options_title">オプション</string>
     <string name="waiting_obs">OBS を待機中…</string>
