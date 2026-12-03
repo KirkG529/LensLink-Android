@@ -462,16 +462,17 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                     if(feed.lenses.containsKey(next) && !next.equals(feed.lens)) {
                         String previous=feed.lens; feed.select(next);
                         Size size=new Size(feed.width,feed.height);
-                        if(!feed.supportsFormat(size,feed.fps,feed.codec)){
-                            if(feed.fps>30 && feed.supportsFormat(size,30,feed.codec)){
-                                feed.fps=30;
-                                Toast.makeText(this,ui.optionLabel(next)+" · 30 fps",Toast.LENGTH_SHORT).show();
-                            }else{
-                                feed.select(previous);
-                                Toast.makeText(this,R.string.lens_format_unavailable,Toast.LENGTH_SHORT).show();
-                                break;
-                            }
+                        int rate=feed.supportedLensRate(size,feed.codec,feed.color);
+                        if(rate==0){
+                            feed.select(previous);
+                            if(feed.manualExposure())feed.updateExposureMode();
+                            Toast.makeText(this,R.string.lens_format_unavailable,Toast.LENGTH_SHORT).show();
+                            break;
                         }
+                        if(rate<feed.preferredFps && rate!=feed.fps)
+                            Toast.makeText(this,ui.optionLabel(next)+" · "+rate+" fps",Toast.LENGTH_SHORT).show();
+                        feed.fps=rate;
+                        if(feed.manualExposure())feed.updateExposureMode();
                         feed.rememberLens();
                         if(live) launch();
                     }
@@ -493,6 +494,7 @@ public final class CameraActivity extends Activity implements Wire.Events, Camer
                             || !feed.supportsFormat(requested,fps,codec,color)) break;
                     feed.width=requested.getWidth(); feed.height=requested.getHeight();
                     feed.color=color; feed.codec=codec; feed.fps=fps;
+                    if(j.has("fps"))feed.preferredFps=fps;
                     if(feed.manualExposure())feed.updateExposureMode();
                     if(live) launch(); break;
                 case "set_quality":

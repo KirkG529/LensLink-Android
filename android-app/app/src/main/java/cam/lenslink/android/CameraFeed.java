@@ -25,6 +25,7 @@ final class CameraFeed implements AutoCloseable {
     CaptureRates captureRates;
     private boolean constrained;
     int width = 1920, height = 1080, fps = 30;
+    int preferredFps = fps;
     String codec = "h264", quality = "maximum", color = "sdr";
     double zoom = 1, ev, focus = -1;
     double reframeZoom = 1, x = .5, y = .5;
@@ -101,21 +102,22 @@ final class CameraFeed implements AutoCloseable {
             width = size.getWidth(); height = size.getHeight();
         }
         restoreFormat();
+        if(manualExposure())updateExposureMode();
     }
     private void restoreFormat() {
         if(!rememberSettings())return;
         Size saved = new Size(preferences.getInt("videoWidth",width), preferences.getInt("videoHeight",height));
         String savedCodec = preferences.getString("videoCodec",codec), savedColor = preferences.getString("videoColor",color);
-        int rate = preferences.getInt("videoFps",fps);
-        if (supportsFormat(saved,rate,savedCodec,savedColor)) {
+        preferredFps = preferences.getInt("videoFps",fps);
+        int rate = supportedLensRate(saved,savedCodec,savedColor);
+        if (rate > 0) {
             width=saved.getWidth();height=saved.getHeight();fps=rate;codec=savedCodec;color=savedColor;
-            if(manualExposure())updateExposureMode();
         }
     }
     boolean rememberSettings(){return preferences.getBoolean("rememberSettings",true);}
     void rememberFormat() {
         if(!rememberSettings())return;
-        preferences.edit().putInt("videoWidth",width).putInt("videoHeight",height).putInt("videoFps",fps)
+        preferences.edit().putInt("videoWidth",width).putInt("videoHeight",height).putInt("videoFps",preferredFps)
                 .putString("videoCodec",codec).putString("videoColor",color).apply();
     }
     double lensFactor(String name){
@@ -172,7 +174,12 @@ final class CameraFeed implements AutoCloseable {
             stabilization = saved.optBoolean("stabilization",false);
             flicker = saved.optString("flicker","auto");
         } catch (JSONException ignored) { /* Older settings may have no lens profile. */ }
-        if(manualExposure())updateExposureMode();
+    }
+    // A slower lens may temporarily limit capture without changing the user's target.
+    int supportedLensRate(Size size,String selectedCodec,String selectedColor) {
+        for(int rate:captureRates.candidates().headSet(preferredFps,true).descendingSet())
+            if(supportsFormat(size,rate,selectedCodec,selectedColor))return rate;
+        return 0;
     }
     void rememberLens() {
         if(!rememberSettings())return;
